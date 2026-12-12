@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R1（2026-12-12）
+VERSION: R2（2026-12-12）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
---rules 来源：安装与升级指令.md 第三节（十二项）＋ SKILL.md 第 29/30/27/34/35 条
+--rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
 回归集：R1 用 2026-12-12 的 R2.6 包跑通；改版后若任一项由 PASS 变 FAIL，先判是规则变了还是包坏了。
 """
@@ -72,10 +72,10 @@ for w in [u"1", u"2", u"3", u"4", u"5", u"6"]:
 add(u"④", u"六窗三句口径", not bad, u"六窗齐" if not bad else u"；".join(bad[:6]))
 
 # ⑤ 台账七件模板
-need = [u"_个人信息核对戳.md", u"_写入锁.md", u"_数据授权与留痕.md", u"假期预习计划表.md",
-        u"台账目录-同根分档.md", u"四张表空模板.md", u"教材页码对照表.md"]
+need = [u"_个人信息核对戳.md", u"_写入锁.md", u"_数据授权与留痕.md", u"_跨窗转交单.md", u"假期预习计划表.md",
+        u"台账目录-同根分档.md", u"四张表空模板.md", u"教材页码对照表.md", u"课时进度.md"]
 lost = [n for n in need if not os.path.exists(os.path.join(TPL, n))]
-add(u"⑤", u"台账模板七件", not lost, u"七件齐" if not lost else u"缺：" + u"、".join(lost))
+add(u"⑤", u"台账模板九件", not lost, u"九件齐" if not lost else u"缺：" + u"、".join(lost))
 
 # ⑥ 列名冻结段
 add(u"⑥", u"列名冻结段", has(os.path.join(TPL, u"台账目录-同根分档.md"), u"列名冻结"), u"见台账目录-同根分档.md")
@@ -94,8 +94,8 @@ add(u"⑧", u"留存期限口径", perm_ok, u"有分级期限、无永久表述"
 
 # ⑨ 验收 Z1–Z13
 z = rd(TEST) if os.path.exists(TEST) else ""
-zmiss = [n for n in range(1, 14) if (u"Z%d" % n) not in z]
-add(u"⑨", u"验收 Z1–Z13", not zmiss, u"齐" if not zmiss else u"缺 Z" + u"、Z".join(str(x) for x in zmiss))
+zmiss = [n for n in range(1, 17) if (u"Z%d" % n) not in z]
+add(u"⑨", u"验收 Z1–Z16", not zmiss, u"齐" if not zmiss else u"缺 Z" + u"、Z".join(str(x) for x in zmiss))
 
 # ⑩ 写入锁与数据授权表（包外台账，本机可不跑流程）
 lock = os.path.join(ROOT, u"学情台账", u"_写入锁.md")
@@ -135,7 +135,25 @@ if os.path.exists(prog):
     subj = sum(1 for k in [u"语文", u"数学", u"英语", u"历史", u"道法", u"地理", u"生物"] if k in pt)
 add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7, u"规则在，七科行 %d/7" % subj)
 
-print(u"=== edu-tutor 安装自检 R1 ===")
+# ⑭ 跨窗转交（第 37 条）
+rp = os.path.join(TPL, u"_跨窗转交单.md")
+ok37 = (u"37. **跨窗转交单" in s) and os.path.exists(rp) and (u"已挂转交单" in t)
+# 六窗每段都要有挂单句
+misscross = []
+for w in [u"1", u"2", u"3", u"4", u"5", u"6"]:
+    if u"已挂转交单" not in win.get(w, ""):
+        misscross.append(u"窗口" + w)
+add(u"⑭", u"跨窗转交单（第 37 条）", ok37 and not misscross,
+    u"规则、模板、六窗挂单句齐" if (ok37 and not misscross) else (u"缺：" + u"、".join(misscross) if misscross else u"缺第 37 条或模板"))
+
+# ⑮ 课时进度按状态查、不许用「末 5 行」当清单
+i36 = s.find(u"36. **"); i37 = s.find(u"37. **")
+seg36 = s[i36:i37] if (i36 >= 0 and i37 > i36) else u""
+bad36 = (u"日检开场读 S7 末 5 行" in seg36) or (u"未落表" not in seg36) or (u"进度落表" not in seg36)
+add(u"⑮", u"进度线索按状态全查", not bad36,
+    u"第 36 条无「末 5 行」、有未落表与进度落表" if not bad36 else u"第 36 条仍按行数截取或缺状态位")
+
+print(u"=== edu-tutor 安装自检 R2 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
