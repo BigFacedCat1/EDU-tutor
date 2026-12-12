@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""edu-tutor 安装自检
+VERSION: R1（2026-12-12）
+用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
+--rules 来源：安装与升级指令.md 第三节（十二项）＋ SKILL.md 第 29/30/27/34/35 条
+不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
+回归集：R1 用 2026-12-12 的 R2.6 包跑通；改版后若任一项由 PASS 变 FAIL，先判是规则变了还是包坏了。
+"""
+import io, os, re, sys, hashlib
+
+def arg(name, default):
+    for i, a in enumerate(sys.argv):
+        if a == name and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+ROOT = arg("--root", r"C:\Users\华为\Doubao\chats\2026-12-02\new-chat\big-faced-cat")
+INST = arg("--inst", r"C:\Users\华为\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\edu-tutor")
+
+def rd(p):
+    with io.open(p, "r", encoding="utf-8") as f:
+        return f.read()
+
+def has(p, *keys):
+    if not os.path.exists(p): return False
+    s = rd(p)
+    return all(k in s for k in keys)
+
+R = []  # (序号, 名称, 状态, 说明)
+def add(no, name, ok, detail, skip=False):
+    R.append((no, name, "SKIP" if skip else ("PASS" if ok else "FAIL"), detail))
+
+SK = os.path.join(ROOT, "SKILL.md")
+TALK = os.path.join(ROOT, "assets", "启动口令与定时任务话术.md")
+TPL = os.path.join(ROOT, "assets", "台账模板")
+TEST = os.path.join(ROOT, "assets", "验收测试-20题.md")
+
+# ① 版本行
+v = ""
+if os.path.exists(SK):
+    head = "\n".join(rd(SK).split("\n")[:30])
+    m = re.search(r"技能版本\**：\s*(R2\.\d+[^\s（(]*)", head)
+    v = m.group(1) if m else ""
+add(u"①", u"版本行", bool(v), (u"读到 " + v) if v else u"未读到版本行")
+
+# ② 第 35 条与六句口令
+s = rd(SK) if os.path.exists(SK) else ""
+CMDS = [u"家教·今日学习", u"家教·课堂答疑", u"家教·晚间日检", u"家教·周月检", u"家教·校考分析", u"家教·系统"]
+miss = [c for c in CMDS if c not in s]
+add(u"②", u"第 35 条与六句开窗口令", (u"35. **开窗口令" in s) and not miss,
+    u"第 35 条在" if (u"35. **开窗口令" in s and not miss) else (u"缺：" + u"、".join(miss) if miss else u"缺第 35 条"))
+
+# ③ 话术一节与六窗段
+t = rd(TALK) if os.path.exists(TALK) else ""
+seg_ok = u"## 二·五、六窗开场提示词" in t
+segs = re.findall(u"### 窗口 (\\d)", t)
+add(u"③", u"「六窗开场提示词」一节", seg_ok and len(set(segs)) >= 6,
+    u"节标题在，窗口段 " + u"、".join(sorted(set(segs))) if seg_ok else u"节标题缺失")
+
+# ④ 六窗段内三句关键口径（按 ### 窗口 N 切段）
+parts = re.split(u"### 窗口 (\\d)", t)
+win = {}
+for i in range(1, len(parts) - 1, 2):
+    win[parts[i]] = parts[i + 1]
+KEY = [(u"改规则句", u"本窗不受理改规则"), (u"共享层句", u"共享层"), (u"指路句", u"这不是本窗的活")]
+bad = []
+for w in [u"1", u"2", u"3", u"4", u"5", u"6"]:
+    body = win.get(w, "")
+    for kn, ks in KEY:
+        if ks not in body:
+            bad.append(u"窗口" + w + u"缺" + kn)
+add(u"④", u"六窗三句口径", not bad, u"六窗齐" if not bad else u"；".join(bad[:6]))
+
+# ⑤ 台账七件模板
+need = [u"_个人信息核对戳.md", u"_写入锁.md", u"_数据授权与留痕.md", u"假期预习计划表.md",
+        u"台账目录-同根分档.md", u"四张表空模板.md", u"教材页码对照表.md"]
+lost = [n for n in need if not os.path.exists(os.path.join(TPL, n))]
+add(u"⑤", u"台账模板七件", not lost, u"七件齐" if not lost else u"缺：" + u"、".join(lost))
+
+# ⑥ 列名冻结段
+add(u"⑥", u"列名冻结段", has(os.path.join(TPL, u"台账目录-同根分档.md"), u"列名冻结"), u"见台账目录-同根分档.md")
+
+# ⑦ 代码块内星号残留
+star = 0; inb = False
+for line in t.split("\n"):
+    if line.strip().startswith("```"):
+        inb = not inb; continue
+    if inb: star += line.count("**")
+add(u"⑦", u"话术代码块星号残留", star == 0, u"残留 %d 处" % star)
+
+# ⑧ 留存期限口径
+perm_ok = (u"中考结束后 90 天" in s) and (u"永久保存至中考" not in s) and (u"永久留存至中考" not in s)
+add(u"⑧", u"留存期限口径", perm_ok, u"有分级期限、无永久表述" if perm_ok else u"期限表述缺失或仍有永久字样")
+
+# ⑨ 验收 Z1–Z13
+z = rd(TEST) if os.path.exists(TEST) else ""
+zmiss = [n for n in range(1, 14) if (u"Z%d" % n) not in z]
+add(u"⑨", u"验收 Z1–Z13", not zmiss, u"齐" if not zmiss else u"缺 Z" + u"、Z".join(str(x) for x in zmiss))
+
+# ⑩ 写入锁与数据授权表（包外台账，本机可不跑流程）
+lock = os.path.join(ROOT, u"学情台账", u"_写入锁.md")
+if os.path.exists(os.path.dirname(lock)):
+    add(u"⑩", u"包外台账·写入锁", os.path.exists(lock), u"锁文件在")
+else:
+    add(u"⑩", u"包外台账·写入锁", True, u"本机无包外台账（开发机不跑流程），跳过", skip=True)
+
+# ⑪ 仓库 ↔ 已安装 十文件哈希
+files = [u"安装与升级指令.md", u"README.md", u"SKILL.md", u"assets/六窗共享层与写权限.md",
+         u"assets/启动口令与定时任务话术.md", u"assets/会话切换头-R2.5.md", u"assets/验收测试-20题.md",
+         u"assets/升级指南-数据不丢.md", u"references/V2.1.3-完整规则.md", u"references/edu-tutor-log.md"]
+def md5(p):
+    h = hashlib.md5()
+    with open(p, "rb") as f: h.update(f.read())
+    return h.hexdigest()
+if os.path.exists(INST):
+    diff = []
+    for f in files:
+        a = os.path.join(ROOT, f.replace("/", "\\")); b = os.path.join(INST, f.replace("/", "\\"))
+        if not (os.path.exists(a) and os.path.exists(b)) or md5(a) != md5(b): diff.append(f)
+    add(u"⑪", u"仓库↔已安装 哈希", not diff, u"10 文件一致" if not diff else u"不一致 " + str(len(diff)) + u" 个")
+else:
+    add(u"⑪", u"仓库↔已安装 哈希", True, u"未找到已安装目录，跳过", skip=True)
+
+# ⑫ 本地学情层是否存在（首次装后才有内容）
+loc = os.path.join(INST, u"references", u"本地学情-S卷.md")
+add(u"⑫", u"本地学情层", os.path.exists(loc),
+    u"在" if os.path.exists(loc) else u"没有（首次装需人工提供孩子信息）", skip=not os.path.exists(loc))
+
+print(u"=== edu-tutor 安装自检 R1 ===")
+p = f = k = 0
+for no, name, st, detail in R:
+    print(u"%s %-16s %-4s %s" % (no, name, st, detail))
+    if st == "PASS": p += 1
+    elif st == "FAIL": f += 1
+    else: k += 1
+print(u"-" * 56)
+print(u"结论：过 %d 项，不合格 %d 项，需人工/换机补测 %d 项" % (p, f, k))
+print(u"脚本查不了的（必须在真机由人做）：T3 定时真触发、T4 只读窗拒写、T5 冲突不覆盖")
+hidden = [r for r in R if r[2] == "FAIL"]
+if hidden:
+    print(u"先修这几项再往下：")
+    for no, name, st, detail in hidden: print(u"  - " + name + u"：" + detail)
