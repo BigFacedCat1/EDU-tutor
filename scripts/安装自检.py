@@ -94,8 +94,8 @@ add(u"⑧", u"留存期限口径", perm_ok, u"有分级期限、无永久表述"
 
 # ⑨ 验收 Z1–Z13
 z = rd(TEST) if os.path.exists(TEST) else ""
-zmiss = [n for n in range(1, 17) if (u"Z%d" % n) not in z]
-add(u"⑨", u"验收 Z1–Z16", not zmiss, u"齐" if not zmiss else u"缺 Z" + u"、Z".join(str(x) for x in zmiss))
+zmiss = [n for n in range(1, 18) if (u"Z%d" % n) not in z]
+add(u"⑨", u"验收 Z1–Z17", not zmiss, u"齐" if not zmiss else u"缺 Z" + u"、Z".join(str(x) for x in zmiss))
 
 # ⑩ 写入锁与数据授权表（包外台账，本机可不跑流程）
 lock = os.path.join(ROOT, u"学情台账", u"_写入锁.md")
@@ -152,6 +152,17 @@ seg36 = s[i36:i37] if (i36 >= 0 and i37 > i36) else u""
 bad36 = (u"日检开场读 S7 末 5 行" in seg36) or (u"未落表" not in seg36) or (u"进度落表" not in seg36)
 add(u"⑮", u"进度线索按状态全查", not bad36,
     u"第 36 条无「末 5 行」、有未落表与进度落表" if not bad36 else u"第 36 条仍按行数截取或缺状态位")
+
+# ⑯ 跨窗接口四类状态位与接口清单（第 37 条 B/C/D）
+ip = os.path.join(ROOT, u"assets", u"跨窗接口清单.md")
+CODES = [u"补填=待窗3", u"复测排期=待窗3", u"教材变更", u"规则变更", u"状态=待落表"]
+gap = []
+for c in CODES:
+    if (c not in s) or (c not in t): gap.append(c)
+ok37b = (u"37. **" in s) and (u"四类触发源" in s) and (u"开工三查" in s)
+add(u"⑯", u"跨窗接口四类状态位", os.path.exists(ip) and ok37b and not gap,
+    u"接口清单在、四类状态位齐" if (os.path.exists(ip) and ok37b and not gap)
+    else (u"缺状态位：" + u"、".join(gap) if gap else u"缺接口清单或第 37 条四类条款"))
 
 print(u"=== edu-tutor 安装自检 R2 ===")
 p = f = k = 0
