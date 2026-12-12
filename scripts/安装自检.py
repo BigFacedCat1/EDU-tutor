@@ -160,6 +160,8 @@ gap = []
 for c in CODES:
     if (c not in s) or (c not in t): gap.append(c)
 ok37b = (u"37. **" in s) and (u"四类触发源" in s) and (u"开工三查" in s)
+sc = os.path.join(ROOT, "scripts", u"待办扫描.py")
+add(u"⑯·b", u"待办扫描脚本", os.path.exists(sc), u"在" if os.path.exists(sc) else u"缺 scripts/待办扫描.py")
 add(u"⑯", u"跨窗接口四类状态位", os.path.exists(ip) and ok37b and not gap,
     u"接口清单在、四类状态位齐" if (os.path.exists(ip) and ok37b and not gap)
     else (u"缺状态位：" + u"、".join(gap) if gap else u"缺接口清单或第 37 条四类条款"))
