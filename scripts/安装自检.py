@@ -126,6 +126,15 @@ loc = os.path.join(INST, u"references", u"本地学情-S卷.md")
 add(u"⑫", u"本地学情层", os.path.exists(loc),
     u"在" if os.path.exists(loc) else u"没有（首次装需人工提供孩子信息）", skip=not os.path.exists(loc))
 
+# ⑬ 课时进度规则与模板
+prog = os.path.join(TPL, u"课时进度.md")
+ok36 = (u"36. **课时进度" in s) and os.path.exists(prog) and (u"课时进度" in t)
+subj = 0
+if os.path.exists(prog):
+    pt = rd(prog)
+    subj = sum(1 for k in [u"语文", u"数学", u"英语", u"历史", u"道法", u"地理", u"生物"] if k in pt)
+add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7, u"规则在，七科行 %d/7" % subj)
+
 print(u"=== edu-tutor 安装自检 R1 ===")
 p = f = k = 0
 for no, name, st, detail in R:
