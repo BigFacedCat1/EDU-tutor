@@ -45,7 +45,8 @@ except Exception:
 VERSION = "R6"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
-    ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
+    ("R00", "跨代升级（R2.5 那种没有 scripts/ 的旧结构）：点开头的文件（.gitignore 等）不算孤儿；本地学情-S卷.md 不在时按「台账有无学习记录」区分——有记录才算丢件、给警告，没记录按首次装记待补，不误报升级失败"),
+("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
     ("R02", "动手前先快照：本地学情-S卷.md 存在则必备份，包外台账文本全备份；本地学情不在只警告并继续（新装情形）"),
     ("R03", "覆盖排除清单：references/本地学情-S卷.md、.git、__pycache__、*.pyc、教材 PDF 与照片目录"),
     ("R04", "目标目录不存在＝首次安装，转安装流程，不当升级处理"),
@@ -374,9 +375,34 @@ say("")
 say("—— 第 1 步：预检 ——")
 LQ = os.path.join(INST, "references", u"本地学情-S卷.md")
 has_lq = os.path.exists(LQ)
-say("本地学情层 : %s" % ("在（覆盖时必须保护）" if has_lq else "不在（新装或已丢，升级不会造出它）"))
-if not has_lq:
-    WARN.append(u"本地学情-S卷.md 不存在：升级不会补它。若这是老用户，说明文件已丢，先找回再升级。")
+
+
+def _ledger_has_history():
+    """台账里已有错题记录＝这台机是用过的老用户，不是首次装。"""
+    if not (LEDGER and os.path.isdir(LEDGER)):
+        return False
+    for fn in os.listdir(LEDGER):
+        fp = os.path.join(LEDGER, fn)
+        if not (os.path.isfile(fp) and fn.lower().endswith(".csv")):
+            continue
+        try:
+            t = open(fp, "r", encoding="utf-8", errors="ignore").read()
+        except Exception:
+            continue
+        if len([x for x in t.splitlines() if x.strip()]) >= 2:
+            return True
+    return False
+
+
+HIST = _ledger_has_history()
+if has_lq:
+    say("本地学情层 : 在（覆盖时必须保护）")
+elif HIST:
+    say("本地学情层 : 不在，但台账里已有学习记录 → 这份文件是丢了")
+    WARN.append(u"本地学情-S卷.md 不存在，可台账里已有学习记录：这份文件被删过或从没填过。不拦升级，但升级完先补回它，否则窗口不知道孩子是谁。")
+else:
+    say("本地学情层 : 不在（台账里还没有学习记录，按首次装处理，属正常）")
+    TODO.append(u"首次装：请家长给一次孩子信息（名字／年级／教材版本／作息），窗口写进 本地学情-S卷.md，之后再升级就不会丢")
 
 # R16：已装目录若是 git 仓库，直说别 pull / 别 clean
 if os.path.isdir(os.path.join(INST, ".git")):
@@ -490,6 +516,8 @@ for dp, dns, fns in os.walk(INST):
     for fn in fns:
         if os.path.splitext(fn)[1].lower() in SKIP_EXT:
             continue
+        if fn.startswith("."):
+            continue          # .gitignore／.gitattributes 这类，旧版有、包里不带，不算孤儿
         rel = os.path.relpath(os.path.join(dp, fn), INST)
         if os.path.normcase(rel) in protect_rel:
             continue
