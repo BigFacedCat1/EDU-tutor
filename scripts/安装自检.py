@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R9（2026-12-13）
+VERSION: R10（2026-12-13）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -431,7 +431,30 @@ if u"五窗那一句同样逐字" not in s:
 add(u"㉕", u"五窗固定句逐字（第 27 条）", not miss25,
     u"五窗逐字一致、无「修改规则／办理」走样" if not miss25 else u"缺：" + u"；".join(miss25[:4]))
 
-print(u"=== edu-tutor 安装自检 R9 ===")
+# ㉖ 定时任务特征句与体检（第 42 条，R2.6.21）
+miss26 = []
+cue_p = os.path.join(ROOT, "assets", u"定时任务特征句.md")
+if not os.path.exists(cue_p):
+    miss26.append(u"缺 assets/定时任务特征句.md")
+else:
+    cue_t = rd(cue_p)
+    if not re.search(u"版本\\s*=\\s*R[\\d.]+", cue_t):
+        miss26.append(u"特征句清单缺「版本=」行")
+    for no_, key_ in [(u"E", u"全窗待办"), (u"A", u"补填=待窗3"), (u"B", u"--win 3"),
+                      (u"C", u"复测排期=待窗3"), (u"D", u"睡前阅读")]:
+        if key_ not in cue_t:
+            miss26.append(u"清单缺 %s 条特征句「%s」" % (no_, key_))
+chk_p = os.path.join(ROOT, "scripts", u"定时体检.py")
+if not os.path.exists(chk_p):
+    miss26.append(u"缺 scripts/定时体检.py")
+elif 'VERSION = "R1"' not in rd(chk_p):
+    miss26.append(u"定时体检.py 缺 VERSION 常量")
+if u"定时体检" not in s:
+    miss26.append(u"SKILL 缺「定时体检」口径")
+add(u"㉖", u"定时特征句与体检（第 42 条）", not miss26,
+    u"五条特征句齐、体检脚本在、SKILL 有口径" if not miss26 else u"缺：" + u"；".join(miss26[:4]))
+
+print(u"=== edu-tutor 安装自检 R10 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))

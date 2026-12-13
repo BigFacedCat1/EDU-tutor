@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R9（R2.6.20，2026-12-13）
+VERSION: R10（R2.6.21，2026-12-13）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -35,14 +35,14 @@ R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
 
 它不查什么：飞书表内的行、定时是否真触发、窗口是否真去办。
 """
-import io, os, sys, shutil, datetime, hashlib, re, subprocess, time
+import io, os, sys, shutil, datetime, hashlib, re, subprocess, time, json
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
-VERSION = "R9"
+VERSION = "R10"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -73,6 +73,7 @@ RULES = [
     ("R24", "错题库 csv 一律不进覆盖清单：包内永不带 csv，用户台账 csv 由第 4.7 步原地改写，绝不覆盖"),
     ("R26", "家长规则补充层只读不动：包外 学情台账/家长规则补充.md 存在时只读（报条数与基准版本，写进交接单「一·五」段），绝不删、绝不改、绝不合并进包内文件；与本次 CHANGED_RULES 重合的条号点名提示「已挂起、默认按新版跑」"),
     ("R27", "改动条号清单 CHANGED_RULES 由发版人手工维护：每次发版把本次改过的 SKILL 条号写进去，升级器靠它判断与补充层是否冲突；漏写只会少提示，不会误删文件"),
+    ("R28", "覆盖完自动跑一次定时体检：调 scripts/定时体检.py 读新包 assets/定时任务特征句.md 与包外 学情台账/_定时任务戳.md，判五条定时是新的还是老的，把要重建的条数与逐条缺句写进交接单「二·五」段；脚本改不了定时（定时绑在客户端调度上），只判、只出单，不许假装已重建"),
 ]
 
 # ---------- 参数 ----------
@@ -1111,11 +1112,34 @@ if SUP_ROWS:
     if SUP_HIT:
         say("[规则补充] 与本次改动重合的条号：%s → 默认按新版跑，那条标挂起" % u"、".join(u"第 %s 条" % x for x in SUP_HIT))
 
+# ---------- 6.6 定时体检（R28：判五条定时新旧，只判不改） ----------
+say("—— 第 6.6 步：定时任务体检（判五条是新的还是老的）——")
+TCHECK = {}
+try:
+    _tp = os.path.join(SRC, "scripts", u"定时体检.py")
+    if os.path.isfile(_tp):
+        _r = subprocess.run([sys.executable, _tp, "--ledger", LEDGER or "", "--json"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        for _l in (_r.stdout or "").split("\n"):
+            if _l.strip().startswith("{"):
+                TCHECK = json.loads(_l.strip())
+except Exception:
+    TCHECK = {}
+if TCHECK:
+    say("[定时体检] 对照特征句 %s：要重建 %d 条（%s）" %
+        (TCHECK.get("spec_version") or u"?", len(TCHECK.get("rebuild") or []),
+         u"、".join(TCHECK.get("rebuild") or []) or u"无"))
+    if not TCHECK.get("has_stamp"):
+        say("[定时体检] 本机没有 _定时任务戳.md，五条按「未登记＝旧」处理")
+else:
+    say("[定时体检] 没跑成（不影响覆盖），交接单会写「未体检，请手动核对」")
+
 # ---------- 7. 交接单 ----------
 say("—— 第 7 步：生成升级交接单 ——")
 todo = []
 todo.append(u"六窗各发一句口令即自动读提示词（不用贴长文；六段见交接单）")
-todo.append(u"五条定时按 A–E 重建（脚本碰不到定时）")
+todo.append(u"五条定时按 A–E 重建（脚本碰不到定时；体检判要重建 %d 条：%s）" %
+            (len(TCHECK.get("rebuild") or []), u"、".join(TCHECK.get("rebuild") or []) or u"无"))
 todo.append(u"窗口 1 出五行装载回执（学生／教材／学情／题库／缺项）")
 
 handoff_p = os.path.join(LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(INST),
@@ -1156,7 +1180,7 @@ body.append(u"")
 body.append(u"## 二、你还剩三件事（平台边界，脚本做不了）")
 body.append(u"")
 body.append(u"1. 六窗各发一次口令（发完自动读提示词，不用贴长文）")
-body.append(u"2. 五条定时按 A–E 重建")
+body.append(u"2. 五条定时按 A–E 重建——**具体重建哪几条看下面「二·五」体检单**，别只看时间点对不对")
 body.append(u"3. 回窗口 1 要五行回执")
 body.append(u"")
 if PG and not still_missing:
@@ -1168,6 +1192,32 @@ elif PG:
                    len(still_missing), u"、".join(still_missing) or u"—"))
     body.append(u"")
     body.append(u"　　（一句话就完事：开晚间日检发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
+body.append(u"")
+body.append(u"## 二·五、定时任务体检单（判五条 query 是新的还是老的）")
+body.append(u"")
+body.append(u"判据：只认 `assets/定时任务特征句.md` 里的特征句，**不认时间点**——五条时点全对，也可能是老文本。")
+body.append(u"")
+if TCHECK:
+    _rb = TCHECK.get("rebuild") or []
+    body.append(u"- 清单版本 `%s`；本机 **要重建 %d 条**（%s）" %
+                (TCHECK.get("spec_version") or u"?", len(_rb), u"、".join(_rb) or u"无"))
+    if not TCHECK.get("has_stamp"):
+        body.append(u"- 本机没有 `学情台账/_定时任务戳.md`：五条按「未登记＝旧」处理。不是判它坏，是还没人回读过 query 原文。")
+    for _it in (TCHECK.get("items") or []):
+        if _it.get("state") == "new":
+            continue
+        _nm = {"E": u"今日学习", "A": u"课堂答疑", "B": u"晚间日检",
+               "C": u"周 · 月检", "D": u"睡前阅读"}.get(_it.get("no"), u"")
+        _why = _it.get("why") if _it.get("state") == "old" else u"戳里没这条"
+        body.append(u"　- %s %s：%s" % (_it.get("no"), _nm, _why))
+    if _rb:
+        body.append(u"- 怎么改：逐条读 query 原文 → 缺句的用 update 把 query 换成 `assets/启动口令与定时任务话术.md` 第四节对应那条全文（**时间表达式不动**）→ 改完回读原文 → 回写 `学情台账/_定时任务戳.md`")
+        body.append(u"- 一句话口令：开系统规则窗发「按交接单二·五，重建体检单里列出的那几条定时，改完回读原文并回写戳」")
+    else:
+        body.append(u"- 五条全是新版，不用重建。")
+else:
+    body.append(u"- 没跑成（`scripts/定时体检.py` 缺失或异常），**未体检**。")
+    body.append(u"- 手动核对：逐条看 query 原文里有没有 `全窗待办`、`补填=待窗3`、`--win 3`、`复测排期=待窗3`；缺就按话术第四节重建。")
 body.append(u"")
 body.append(u"## 三、六段口令（逐字复制，别改字）")
 body.append(u"")
