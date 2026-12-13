@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R3"
+VERSION = "R4"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
@@ -62,7 +62,10 @@ RULES = [
     ("R15", "不给 --src 就自动从仓库取最新版：默认官方仓库，有 git 用 clone（顺带取 commit 短号写进交接单），没 git 或 clone 失败就用 zip 下载解压；每条通道最多重试 3 次"),
     ("R16", "已装目录本身是 git 仓库时，明确警告：直接 git pull 会绕过快照与学情保护，git clean 会把未跟踪的 本地学情-S卷.md 删掉，一律用本脚本"),
     ("R17", "R2.5 及更早只有规则、没有载体：升级时必补 _写入锁.md／_个人信息核对戳.md／_数据授权与留痕.md 三张纸，否则第 31／33／34 条空转；缺模板只警告不造假"),
-    ("R18", "课时进度表属数据活不属文件活：R2.5 机上没有这张表，升级只修文件，表要人建一次（七科×册次不许空），写进交接单「另有数据活」而不是假装做完"),
+    ("R18", "课时进度表属数据活不属文件活：升级时先照模板建表，再自动回填七科册次/版次/印次，不让人从零录（规则 R19 给来源）"),
+    ("R19", "册次自动回填四个来源按优先级取：① 包外《教材页码对照表》版本登记表 ② 教材库 PDF 文件名（第 20 条命名）③ 错题库 CSV 的教材定位 ④ 旧日志的教材行；先到先得，只补空列"),
+    ("R20", "自动回填写入一律标 来源=升级自动读取·〈来源〉｜状态=待核：读到的进表不算已确认，三种时点仍由窗口 3 核一次；已有非空值一律不覆盖（幂等）"),
+    ("R21", "脚本不做 OCR：机器上只有版权页照片、没有文字的科目，不猜不填，列进交接单「读不到的 N 科」并给两条补法（窗口读照片报一句／家长说一句）"),
 ]
 
 # ---------- 参数 ----------
@@ -548,6 +551,264 @@ else:
     say("跳过（没找到台账目录）")
 say("")
 
+# ---------- 4.5 课时进度：七科册次/版次/印次自动回填 ----------
+say("—— 第 4.5 步：课时进度七科，册次/版次/印次自动回填 ——")
+SUBJ = [(u"语文", [u"语文"]), (u"数学", [u"数学"]), (u"英语", [u"英语"]),
+        (u"历史", [u"历史"]), (u"道法", [u"道法", u"道德与法治", u"政治"]),
+        (u"地理", [u"地理"]), (u"生物", [u"生物"])]
+
+
+def norm_subj(s):
+    for canon, alts in SUBJ:
+        for a in alts:
+            if a in s:
+                return canon
+    return ""
+
+
+found = {}
+
+
+def take(subj, ce="", ver="", bc="", yc="", src=""):
+    if not subj:
+        return
+    d = found.setdefault(subj, {})
+    for k, v in (("册次", ce), ("版本", ver), ("版次", bc), ("印次", yc), ("来源", src)):
+        if v and not d.get(k):
+            d[k] = v
+
+
+up_roots = []
+if LEDGER and os.path.isdir(LEDGER):
+    up_roots.append(LEDGER)
+p = os.path.abspath(INST).rstrip("\\/")
+for _ in range(3):
+    p = os.path.dirname(p)
+    if not p:
+        break
+    up_roots.append(p)
+# 只做"精确候选探测"，不向上扫整棵树（上三级里可能有 Temp 这类巨型目录）
+up_roots = []
+if LEDGER and os.path.isdir(LEDGER):
+    up_roots.append(os.path.abspath(LEDGER))
+p = os.path.abspath(INST).rstrip("\\/")
+for _ in range(3):
+    p = os.path.dirname(p)
+    if not p:
+        break
+    up_roots.append(p)
+ROOTS = []
+for a in up_roots:
+    if a and a not in ROOTS:
+        ROOTS.append(a)
+# 台账目录即使被外层包含也单列，保证按 --ledger 精确读
+LEDX = os.path.abspath(LEDGER) if (LEDGER and os.path.isdir(LEDGER)) else ""
+
+
+def probe_ct(root):
+    cand = [os.path.join(root, u"教材页码对照表.md"),
+            os.path.join(root, u"教材", u"教材页码对照表.md"),
+            os.path.join(root, u"学情台账", u"教材页码对照表.md"),
+            os.path.join(root, u"学情台账", u"教材", u"教材页码对照表.md")]
+    for par in (os.path.join(root, u"教材"), os.path.join(root, u"学情台账", u"教材"), root):
+        if os.path.isdir(par):
+            try:
+                subs = os.listdir(par)
+            except Exception:
+                subs = []
+            for s in subs:
+                d = os.path.join(par, s)
+                if os.path.isdir(d):
+                    cand.append(os.path.join(d, u"教材页码对照表.md"))
+    out = []
+    for c in cand:
+        if os.path.exists(c):
+            out.append(os.path.abspath(c))
+    return out
+
+
+# 来源 1（最权威）：包外《教材页码对照表》的「版本登记」表
+CT = []
+for r in ROOTS:
+    for c in probe_ct(r):
+        if c not in CT:
+            CT.append(c)
+ct_rows = 0
+for f in CT:
+    for ln in rd(f).split("\n"):
+        if not ln.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        sj = norm_subj(cells[0])
+        if not sj or cells[0] == u"科目":
+            continue
+        ver = cells[1] if len(cells) > 1 else u""
+        ce = cells[2] if len(cells) > 2 else u""
+        bc = cells[3] if len(cells) > 3 else u""
+        yc = cells[4] if len(cells) > 4 else u""
+        if not (ce or ver):
+            continue
+        take(sj, ce=ce, ver=ver, bc=bc, yc=yc, src=u"对照表")
+        ct_rows += 1
+if ct_rows:
+    say("对照表     : 读到 %d 行（%d 个文件）" % (ct_rows, len(CT)))
+elif CT:
+    say("对照表     : 找到文件但没解析到行")
+else:
+    say("对照表     : 没有")
+
+# 来源 2：教材库 PDF 文件名  教材/〈科目〉/〈册次〉-〈版本〉-〈版次印次〉.pdf（第 20 条命名）
+pdf_n = 0
+PDFS = set()
+for r in ROOTS:
+    d = os.path.join(r, u"教材")
+    if not os.path.isdir(d):
+        continue
+    for dp, dns, fns in os.walk(d):
+        if dp[len(d):].count(os.sep) > 2:
+            dns[:] = []
+            continue
+        for fn in fns:
+            if not fn.lower().endswith(".pdf"):
+                continue
+            fp = os.path.abspath(os.path.join(dp, fn))
+            if fp in PDFS:
+                continue
+            PDFS.add(fp)
+            base = os.path.splitext(fn)[0]
+            sj = norm_subj(base) or norm_subj(os.path.basename(dp))
+            if not sj:
+                continue
+            seg = [x.strip() for x in re.split(u"[-_—－]", base) if x.strip()]
+            ce = next((x for x in seg if re.search(u"(上|下)册|七上|七下|八上|八下|九上|九下|必修|第.册", x)), u"")
+            ver = next((x for x in seg if u"版" in x and u"第" not in x
+                        and re.search(u"人教|部编|北师大|外研|湘教|鲁教|冀教|沪教|浙教|苏教|统编|沪科", x)), u"")
+            bc = next((x for x in seg if u"第" in x and u"版" in x), u"")
+            if ce or ver:
+                take(sj, ce=ce, ver=ver, bc=bc, src=u"教材PDF文件名")
+                pdf_n += 1
+say("教材PDF    : %s" % (u"读到 %d 个文件名" % pdf_n if pdf_n else u"没有"))
+
+# 来源 3：错题库 CSV 的「教材定位」字段
+csv_n = 0
+for r in ([LEDX] if LEDX else []):
+    for dp, dns, fns in os.walk(r):
+        for fn in fns:
+            if not fn.lower().endswith(".csv") or u"错题" not in fn:
+                continue
+            for ln in rd(os.path.join(dp, fn)).split("\n"):
+                sj = norm_subj(ln)
+                if not sj:
+                    continue
+                m = re.search(u"(七上|七下|八上|八下|九上|九下|[上下]册)", ln)
+                v = re.search(u"(人教|部编|北师大|外研|湘教|鲁教|冀教|沪教|浙教|苏教|统编)[^,，|\\s]{0,4}版?", ln)
+                b = re.search(r"(\d{4}年\d{1,2}月第\d+版|第\d+版)", ln)
+                y = re.search(r"(\d{4}年\d{1,2}月第\d+次印|\d+次印)", ln)
+                if m or v:
+                    take(sj, ce=(m.group(1) if m else u""), ver=(v.group(0) if v else u""),
+                         bc=(b.group(1) if b else u""), yc=(y.group(1) if y else u""), src=u"错题库定位")
+                    csv_n += 1
+say("错题库     : %s" % (u"读到 %d 处教材定位" % csv_n if csv_n else u"没有"))
+
+# 来源 4：旧变更日志/学习记录卡里「教材：科目 册次 版本 版次/印次」
+log_n = 0
+if LEDGER and os.path.isdir(LEDGER):
+    for dp, dns, fns in os.walk(LEDGER):
+        for fn in fns:
+            if not (fn.lower().endswith(".md") or fn.lower().endswith(".txt")):
+                continue
+            for ln in rd(os.path.join(dp, fn)).split("\n"):
+                if u"教材" not in ln:
+                    continue
+                sj = norm_subj(ln)
+                if not sj:
+                    continue
+                m = re.search(u"(七上|七下|八上|八下|九上|九下|[上下]册)", ln)
+                v = re.search(u"(人教|部编|北师大|外研|湘教|鲁教|冀教|沪教|浙教|苏教|统编)[^,，|\\s]{0,4}版?", ln)
+                b = re.search(r"(\d{4}年\d{1,2}月第\d+版|第\d+版)", ln)
+                y = re.search(r"(\d{4}年\d{1,2}月第\d+次印|\d+次印)", ln)
+                if m and (v or b):
+                    take(sj, ce=m.group(1), ver=(v.group(0) if v else u""),
+                         bc=(b.group(1) if b else u""), yc=(y.group(1) if y else u""), src=u"旧日志")
+                    log_n += 1
+say("旧日志     : %s" % (u"读到 %d 条教材行" % log_n if log_n else u"没有"))
+
+# 写入课时进度表：只补空列，不覆盖已有值
+PG = os.path.join(LEDGER, u"课时进度.md") if (LEDGER and os.path.isdir(LEDGER)) else ""
+filled, still_missing = [], []
+if PG:
+    tpl_pg = os.path.join(SRC, "assets", u"台账模板", u"课时进度.md")
+    if not os.path.exists(PG):
+        if not DRY and os.path.exists(tpl_pg):
+            shutil.copy2(tpl_pg, PG)
+        say("课时进度   : 缺 → %s" % (u"照模板新建（第 36 条七科表）" if os.path.exists(tpl_pg) else u"模板缺，未建"))
+    if os.path.exists(PG):
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        out, hit, exist = [], [], []
+        for ln in rd(PG).split("\n"):
+            if ln.strip().startswith("|"):
+                cells = ln.split("|")
+                if len(cells) >= 9:
+                    sj = norm_subj(cells[1])
+                    d = found.get(sj) if sj else None
+                    if d and (d.get("册次") or d.get("版本")):
+                        chg = False
+                        if not cells[2].strip() and d.get("册次"):
+                            cells[2] = u" %s " % d["册次"]
+                            chg = True
+                        if len(cells) > 3 and not cells[3].strip() and d.get("版本"):
+                            cells[3] = u" %s " % d["版本"]
+                            chg = True
+                        if chg:
+                            src_txt = u"升级自动读取·" + d.get("来源", u"")
+                            extra = []
+                            if d.get("版次"):
+                                extra.append(u"版次" + d["版次"])
+                            if d.get("印次"):
+                                extra.append(u"印次" + d["印次"])
+                            if extra:
+                                src_txt += u"（" + u"｜".join(extra) + u"）"
+                            if len(cells) > 7:
+                                cells[7] = u" %s " % src_txt
+                            if len(cells) > 8:
+                                cells[8] = u" %s " % today
+                            if len(cells) > 9:
+                                cells[9] = u" 待核 "
+                            hit.append(sj)
+                            ln = u"|".join(cells)
+                        elif cells[2].strip() or (len(cells) > 3 and cells[3].strip()):
+                            exist.append(sj)
+            out.append(ln)
+        # 统计仍未读到册次的科目（直接看单元格空不空，不靠 hit）
+        body_lines = out
+        for canon, alts in SUBJ:
+            row = next((l for l in body_lines if l.strip().startswith("|") and norm_subj(l.split("|")[1]) == canon), "")
+            cells = row.split("|") if row else []
+            if not row:
+                still_missing.append(canon)
+            elif len(cells) > 2 and not cells[2].strip():
+                still_missing.append(canon)
+        if hit and not DRY:
+            wr(PG, "\n".join(out))
+        filled = hit
+        if hit:
+            say("课时进度   : 本次新填 %d 科（%s）" % (len(hit), u"、".join(hit)))
+        elif exist:
+            say("课时进度   : 七科里 %d 科已有册次，本次没动（幂等）" % len(exist))
+        else:
+            say("课时进度   : 没读到可填的值")
+        if still_missing:
+            say("             还差 %d 科：%s" % (len(still_missing), u"、".join(still_missing)))
+            say("             补法：窗口 3 读教材版权页照片报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录")
+            WARN.append(u"课时进度缺 %d 科册次：%s（照片里才有，脚本不做 OCR）" % (len(still_missing), u"、".join(still_missing)))
+        else:
+            say("             七科册次全部到位，一科都不用重录")
+else:
+    say("课时进度   : 跳过（没找到台账目录）")
+say("")
+
 # ---------- 5. 历史欠账 ----------
 say("—— 第 5 步：历史欠账（只标不猜，绝不改原行）——")
 legacy_fix, legacy_hold = [], []
@@ -656,7 +917,15 @@ body.append(u"1. 六窗各发一次口令（或重贴本窗提示词）")
 body.append(u"2. 五条定时按 A–E 重建")
 body.append(u"3. 回窗口 1 要五行回执")
 body.append(u"")
-body.append(u"**另有 1 件数据活（不是平台边界，是必须人填）**：`课时进度.md` 是 R2.6 才有的表，R2.5 机上没有。升级只把文件放进去，表要建一次：七科各一行，**册次（版本）不许空**。")
+if PG and not still_missing:
+    body.append(u"**课时进度：已全自动完成，不用重录。**七科册次／版次／印次全部从原机读回并写进 `课时进度.md`，来源列标「升级自动读取·〈来源〉」，状态列标「待核」。窗口 3 在换单元、换册次、月检前顺手核一次即可。")
+elif PG:
+    body.append(u"**另有 1 件数据活%s**：`课时进度.md` 已照模板建好，册次／版次／印次从原机自动读回 **%d 科**%s。**还差 %d 科：%s**——脚本不读照片，请窗口 3 看教材版权页报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录。"
+                % (u"（已自动做完 %d／7）" % len(filled) if filled else u"（这台机上只有照片，脚本读不出字）",
+                   len(filled), (u"（" + u"、".join(filled) + u"）") if filled else u"",
+                   len(still_missing), u"、".join(still_missing) or u"—"))
+    body.append(u"")
+    body.append(u"　　（一句话就完事：开窗口 3 发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
 body.append(u"")
 body.append(u"## 三、六段口令（逐字复制，别改字）")
 body.append(u"")
@@ -727,7 +996,14 @@ else:
     say("文件层：已更新到 %s。" % (V_NEW or "新版本"))
 say("")
 say("你只剩三件事：① 六窗发口令 ② 五条定时重建 ③ 窗口 1 出五行回执")
-say("另有 1 件数据活：课时进度.md 七科要建一次，册次（版本）不许空")
+if PG and not still_missing:
+    say("课时进度已全自动：七科册次/版次/印次都已从原机读回，不用重录（窗口 3 核一次即可）")
+elif filled:
+    say("课时进度：自动回填 %d 科；还差 %s —— 让窗口 3 读版权页照片报一句，或家长说一句，不用七科重录"
+        % (len(filled), u"、".join(still_missing) or u"—"))
+else:
+    say("课时进度：原机没有可读的教材文字记录，还差 %s —— 让窗口 3 读版权页照片报一句，或家长说一句，不用七科重录"
+        % (u"、".join(still_missing) or u"—"))
 if fetched_root:
     say("（本次用的新包在 %s，要复查可直接看）" % fetched_root)
 if DRY:

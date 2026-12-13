@@ -141,14 +141,30 @@ loc = os.path.join(INST, u"references", u"本地学情-S卷.md")
 add(u"⑫", u"本地学情层", os.path.exists(loc),
     u"在" if os.path.exists(loc) else u"没有（首次装需人工提供孩子信息）", skip=not os.path.exists(loc))
 
-# ⑬ 课时进度规则与模板
+# ⑬ 课时进度规则与模板；有真台账就查七科册次是否空
 prog = os.path.join(TPL, u"课时进度.md")
 ok36 = (u"36. **课时进度" in s) and os.path.exists(prog) and (u"课时进度" in t)
 subj = 0
 if os.path.exists(prog):
     pt = rd(prog)
     subj = sum(1 for k in [u"语文", u"数学", u"英语", u"历史", u"道法", u"地理", u"生物"] if k in pt)
-add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7, u"规则在，七科行 %d/7" % subj)
+pg_real = os.path.join(LED, u"课时进度.md") if LED else ""
+blanks = []
+if pg_real and os.path.exists(pg_real):
+    for ln in rd(pg_real).split("\n"):
+        if not ln.strip().startswith("|"):
+            continue
+        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+        if len(c) > 2 and c[0] in [u"语文", u"数学", u"英语", u"历史", u"道法", u"地理", u"生物"] and not c[1]:
+            blanks.append(c[0])
+if pg_real and os.path.exists(pg_real):
+    add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7 and not blanks,
+        u"规则在，七科行 %d/7，真台账册次已填 7/7" % subj if not blanks
+        else u"真台账里册次还是空：%s（册次不许空）" % u"、".join(blanks))
+elif pg_real:
+    add(u"⑬", u"课时进度（第 36 条）", False, u"真台账里没有 课时进度.md（第 36 条的表要一次性建）")
+else:
+    add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7, u"规则在，七科行 %d/7（无包外台账，只查模板）" % subj)
 
 # ⑭ 跨窗转交（第 37 条）
 rp = os.path.join(TPL, u"_跨窗转交单.md")
