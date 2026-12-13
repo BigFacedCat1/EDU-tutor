@@ -158,9 +158,15 @@ if pg_real and os.path.exists(pg_real):
         if len(c) > 2 and c[0] in [u"语文", u"数学", u"英语", u"历史", u"道法", u"地理", u"生物"] and not c[1]:
             blanks.append(c[0])
 if pg_real and os.path.exists(pg_real):
-    add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7 and not blanks,
-        u"规则在，七科行 %d/7，真台账册次已填 7/7" % subj if not blanks
-        else u"真台账里册次还是空：%s（册次不许空）" % u"、".join(blanks))
+    if blanks:
+        # 册次空是「数据还没补」（多半原机只有版权页照片），不判升级失败，判需人工：
+        # 规则不松（点名几科），但不让家长看到「升级未完成」而以为文件坏了
+        add(u"⑬", u"课时进度（第 36 条）", False,
+            u"待补册次：%s —— 开窗口 3 发「家教·晚间日检｜读教材版权页照片，回填课时进度七科册次」"
+            % u"、".join(blanks), skip=True)
+    else:
+        add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7,
+            u"规则在，七科行 %d/7，真台账册次已填 7/7" % subj)
 elif pg_real:
     add(u"⑬", u"课时进度（第 36 条）", False, u"真台账里没有 课时进度.md（第 36 条的表要一次性建）")
 else:
@@ -236,7 +242,52 @@ add(u"⑱", u"覆盖升级器", up_ok,
     u"在，含 VERSION／规则清单／预演／回滚／学情保护／仓库直取／双击入口" if up_ok
     else u"缺 覆盖升级.py 关键参数，或缺 scripts/upgrade.py、一键升级.bat")
 
-print(u"=== edu-tutor 安装自检 R2 ===")
+s26 = s[s.index(u"26. **改规则走暗号"):] if u"26. **改规则走暗号" in s else u""
+s26 = s26[:s26.index(u"27. **")] if u"27. **" in s26 else s26
+
+# ⑲ 改规则配对三段式（上句 AI 出、下句家长出、通过才问改什么）
+w6 = t if os.path.exists(TALK) else u""
+seg6 = w6[w6.index(u"### 窗口 6"):] if u"### 窗口 6" in w6 else u""
+ok3 = (u"只回三个字「大脸猫」" in seg6.replace(u"**", u"") or u"只回三个字「大脸猫」" in seg6)
+ok3 = ok3 and (u"暗号不对，规则不动" in seg6)
+ok3 = ok3 and (u"配对通过。你要改什么规则？" in seg6)
+ok26 = (u"配对三段式" in s26) and (u"大脸猫" in s26) and (u"配对通过。你要改什么规则？" in s26) \
+    and (u"AI 不得先说出下句" in s26) and (u"家长单方一次说出整串不认" in s26)
+ok27 = (u"暗号不对，规则不动" in s) and (u"配对通过。你要改什么规则？" in s)
+# 包内绝不许出现「题面+连接号+答案」的整串（答案只在本机本地学情层）
+leak = []
+for root_, dirs_, fs_ in os.walk(ROOT):
+    dirs_[:] = [d for d in dirs_ if d not in (".git", "__pycache__")]
+    for f_ in fs_:
+        if not f_.lower().endswith((".md", ".py", ".bat", ".txt", ".json")):
+            continue
+        try:
+            tx = rd(os.path.join(root_, f_))
+        except Exception:
+            continue
+        for mm in re.finditer(u"大脸猫[\\-—－]([^\\s）)\"」』，,。]{2,8})", tx):
+            tail = mm.group(1)
+            if tail.lower().startswith((".jpg", ".jpeg", ".png", "jp", "pn")):
+                continue          # 品牌图片文件名（大脸猫-欢迎横幅.jpg）
+            if u"横幅" in tail or u"形象" in tail or u"贴纸" in tail:
+                continue
+            leak.append(os.path.relpath(os.path.join(root_, f_), ROOT))
+            break
+miss19 = []
+if not seg6:
+    miss19.append(u"窗口 6 段")
+if not ok3:
+    miss19.append(u"窗口 6 三段句不全")
+if not ok26:
+    miss19.append(u"第 26 条 ⑪ 缺")
+if not ok27:
+    miss19.append(u"第 27 条 ⑥ 缺")
+if leak:
+    miss19.append(u"包内出现整串答案：" + u"、".join(leak[:3]))
+add(u"⑲", u"改规则配对三段式", not miss19,
+    u"上句 AI 出／下句家长出／通过才问改什么，包内无答案" if not miss19 else u"缺：" + u"、".join(miss19))
+
+print(u"=== edu-tutor 安装自检 R3 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))

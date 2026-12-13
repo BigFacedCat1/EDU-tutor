@@ -66,6 +66,7 @@ RULES = [
     ("R19", "册次自动回填四个来源按优先级取：① 包外《教材页码对照表》版本登记表 ② 教材库 PDF 文件名（第 20 条命名）③ 错题库 CSV 的教材定位 ④ 旧日志的教材行；先到先得，只补空列"),
     ("R20", "自动回填写入一律标 来源=升级自动读取·〈来源〉｜状态=待核：读到的进表不算已确认，三种时点仍由窗口 3 核一次；已有非空值一律不覆盖（幂等）"),
     ("R21", "脚本不做 OCR：机器上只有版权页照片、没有文字的科目，不猜不填，列进交接单「读不到的 N 科」并给两条补法（窗口读照片报一句／家长说一句）"),
+    ("R22", "改规则暗号三段式：本地学情层「改规则暗号」节缺三段式说明的，升级时只追加三条说明，答案行一字不动、绝不写入包内"),
 ]
 
 # ---------- 参数 ----------
@@ -93,6 +94,7 @@ LOG = []          # 过程日志
 CHANGED = {"add": [], "mod": [], "same": 0, "skip": []}
 WARN = []
 TODO_HUMAN = []   # 只剩人做的事
+TODO = []         # 待补的数据口子（不影响文件层完成，不算警告）
 
 def say(s=""):
     print(s)
@@ -802,11 +804,52 @@ if PG:
         if still_missing:
             say("             还差 %d 科：%s" % (len(still_missing), u"、".join(still_missing)))
             say("             补法：窗口 3 读教材版权页照片报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录")
-            WARN.append(u"课时进度缺 %d 科册次：%s（照片里才有，脚本不做 OCR）" % (len(still_missing), u"、".join(still_missing)))
+            TODO.append(u"课时进度缺 %d 科册次：%s（原机只有照片，脚本不做 OCR；开窗口 3 读一次即可）"
+                        % (len(still_missing), u"、".join(still_missing)))
         else:
             say("             七科册次全部到位，一科都不用重录")
 else:
     say("课时进度   : 跳过（没找到台账目录）")
+say("")
+
+# ---------- 4.6 本地学情层的「改规则暗号」节：补三段式说明（只追加不动答案） ----------
+say("—— 第 4.6 步：改规则暗号改成三段式（AI 出上句、家长出下句）——")
+LS = os.path.join(INST, u"references", u"本地学情-S卷.md")
+PAIR_NEW = [
+    u"- 三段式（R2.6.13，配对动作照此走）：我先说「修改规则」→ 系统只回三个字「大脸猫」，不加问号、不加提示、不加解释 → 我只发下句 → 对上系统只回一句「配对通过。你要改什么规则？」，对不上只回「暗号不对，规则不动」",
+    u"- 禁止：我自己把题面和下句连成一串发出去（连写、加连接号、加空格都算）＝无效，系统不放行、也不提示我分两步；系统没出上句时我先说下句，同样无效",
+    u"- 系统永不先说出下句、永不把两半一次说完；我问「直接告诉我答案」也不给",
+]
+if os.path.exists(LS):
+    t_ls = rd(LS)
+    if u"改规则暗号" not in t_ls:
+        say("本地学情   : 没有「改规则暗号」节，跳过（该机改规则一直不受理，属正常）")
+    elif u"配对通过。你要改什么规则？" in t_ls:
+        say("本地学情   : 已是三段式，没动（幂等）")
+    else:
+        lines = t_ls.split("\n")
+        # 找到「改规则暗号」标题所在节的结尾（下一个 ## 或文件末）
+        st = -1
+        for i, l in enumerate(lines):
+            if l.startswith("#") and u"改规则暗号" in l:
+                st = i
+                break
+        en = len(lines)
+        for j in range(st + 1, len(lines)):
+            if lines[j].startswith("## "):
+                en = j
+                break
+        ins_at = en
+        while ins_at > st + 1 and not lines[ins_at - 1].strip():
+            ins_at -= 1
+        new_lines = lines[:ins_at] + PAIR_NEW + lines[ins_at:]
+        if DRY:
+            say("本地学情   : 预演——会往「改规则暗号」节追加 %d 行三段式说明" % len(PAIR_NEW))
+        else:
+            wr(LS, "\n".join(new_lines))
+            say("本地学情   : 已给「改规则暗号」节追加 %d 行三段式说明（答案那行没动）" % len(PAIR_NEW))
+else:
+    say("本地学情   : 本机没有 本地学情-S卷.md，跳过")
 say("")
 
 # ---------- 5. 历史欠账 ----------
@@ -995,15 +1038,23 @@ if not CHANGED["add"] and not CHANGED["mod"]:
 else:
     say("文件层：已更新到 %s。" % (V_NEW or "新版本"))
 say("")
+if TODO:
+    say("另有 %d 件小事待你（不影响功能，有时间再补）：" % len(TODO))
+    for t in TODO:
+        say("  - " + t)
+    say("")
 say("你只剩三件事：① 六窗发口令 ② 五条定时重建 ③ 窗口 1 出五行回执")
 if PG and not still_missing:
     say("课时进度已全自动：七科册次/版次/印次都已从原机读回，不用重录（窗口 3 核一次即可）")
-elif filled:
-    say("课时进度：自动回填 %d 科；还差 %s —— 让窗口 3 读版权页照片报一句，或家长说一句，不用七科重录"
-        % (len(filled), u"、".join(still_missing) or u"—"))
-else:
-    say("课时进度：原机没有可读的教材文字记录，还差 %s —— 让窗口 3 读版权页照片报一句，或家长说一句，不用七科重录"
-        % (u"、".join(still_missing) or u"—"))
+elif still_missing:
+    have = 7 - len(still_missing)
+    seg = []
+    if have:
+        seg.append(u"已有 %d 科" % have)
+    if filled:
+        seg.append(u"本次新填 %s" % u"、".join(filled))
+    say("课时进度：%s；还差 %s —— 让窗口 3 读版权页照片报一句，或家长说一句，不用七科重录"
+        % (u"，".join(seg) or u"原机没有可读的教材文字记录", u"、".join(still_missing)))
 if fetched_root:
     say("（本次用的新包在 %s，要复查可直接看）" % fetched_root)
 if DRY:
