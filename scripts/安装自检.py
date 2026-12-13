@@ -166,6 +166,30 @@ add(u"⑯", u"跨窗接口四类状态位", os.path.exists(ip) and ok37b and not
     u"接口清单在、四类状态位齐" if (os.path.exists(ip) and ok37b and not gap)
     else (u"缺状态位：" + u"、".join(gap) if gap else u"缺接口清单或第 37 条四类条款"))
 
+# ⑰ 定时 query 与六窗提示词同源（A–E 五段是否带上新动作）
+NEED_T = [
+    (u"补填=待窗3", u"A 段补填状态位"),
+    (u"已挂转交单", u"A 段挂单句"),
+    (u"待办扫描.py", u"定时段扫待办"),
+    (u"复测排期=待窗3", u"C 段复测状态位"),
+    (u"全窗待办", u"E 段全窗待办汇总"),
+]
+miss_t = []
+for c, why in NEED_T:
+    if c not in t:
+        miss_t.append(why)
+# B 段必须带 --win 3，且不许把「末 5 行」当清单
+has_win3 = (u"--win 3" in t)
+bad_b = (u"开工先读变更日志末 5 行" in t)
+miss_t2 = list(miss_t)
+if not has_win3:
+    miss_t2.append(u"B 段 --win 3")
+if bad_b:
+    miss_t2.append(u"仍在读末 5 行")
+ok17 = not miss_t2
+detail17 = u"A–E 已带扫待办／挂单／状态位" if ok17 else (u"缺：" + u"、".join(miss_t2))
+add(u"⑰", u"定时同源（A–E）", ok17, detail17)
+
 print(u"=== edu-tutor 安装自检 R2 ===")
 p = f = k = 0
 for no, name, st, detail in R:
