@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R6（2026-12-13）
+VERSION: R7（2026-12-13）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -363,7 +363,40 @@ if u"Z21" not in rd(TEST):
 add(u"㉒", u"对外只说窗名", not miss22,
     u"固定句用简称、六窗口话改「已就位」、编号无「回炉」、Z21 齐" if not miss22 else u"缺：" + u"、".join(miss22))
 
-print(u"=== edu-tutor 安装自检 R6 ===")
+
+# ㉓ 窗名统一（第 13 条）：六个全名齐、无少空格写法、旧称作废
+NAMES = [u"大脸猫 AI 家教 · 今日学习", u"大脸猫 AI 家教 · 课堂答疑", u"大脸猫 AI 家教 · 晚间日检",
+         u"大脸猫 AI 家教 · 周 · 月检", u"大脸猫 AI 家教 · 校考分析", u"大脸猫 AI 家教系统"]
+miss_name = [n for n in NAMES if n not in s]
+bad23 = []
+for root_, dns, fns in os.walk(ROOT):
+    if ".git" in root_ or u"_升级快照" in root_ or u"_备用副本" in root_:
+        continue
+    for fn in fns:
+        if not (fn.endswith(".md") or fn.endswith(".py") or fn.endswith(".bat")):
+            continue
+        if fn == u"edu-tutor-log.md":
+            continue          # 历史记录保留原样
+        t_ = rd(os.path.join(root_, fn))
+        if (u"大脸猫" + u"AI" + u"家教") in t_:
+            bad23.append(fn + u"（AI 前后少空格）")
+        if (u"周" + u"·" + u"月检") in t_:
+            bad23.append(fn + u"（间隔号两侧少空格）")
+if s.count(u"教务办公室") > 3:
+    bad23.append(u"SKILL 出现「教务办公室」%d 处（只许在作废说明里，最多 3）" % s.count(u"教务办公室"))
+if w6 and w6.count(u"学习台") > 2:
+    bad23.append(u"话术仍有「学习台」%d 处（只许留在反例句）" % w6.count(u"学习台"))
+miss23 = []
+if miss_name:
+    miss23.append(u"缺全名：" + u"、".join(miss_name))
+if bad23:
+    miss23.append(u"；".join(bad23[:3]))
+if u"全名" not in rd(TEST):
+    miss23.append(u"验收 Z21 未提全名念读")
+add(u"㉓", u"窗名统一（第 13 条）", not miss23,
+    u"六全名齐、无少空格写法、旧称作废、Z21 含全名" if not miss23 else u"缺：" + u"；".join(miss23))
+
+print(u"=== edu-tutor 安装自检 R7 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))

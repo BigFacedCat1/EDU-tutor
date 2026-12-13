@@ -999,16 +999,16 @@ elif PG:
                    len(filled), (u"（" + u"、".join(filled) + u"）") if filled else u"",
                    len(still_missing), u"、".join(still_missing) or u"—"))
     body.append(u"")
-    body.append(u"　　（一句话就完事：开窗口 3 发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
+    body.append(u"　　（一句话就完事：开晚间日检发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
 body.append(u"")
 body.append(u"## 三、六段口令（逐字复制，别改字）")
 body.append(u"")
-for cmd, win in [(u"家教·今日学习", u"窗口 1 今日学习"), (u"家教·课堂答疑", u"窗口 2 课堂答疑"),
-                 (u"家教·晚间日检", u"窗口 3 晚间日检"), (u"家教·周月检", u"窗口 4 周·月检"),
-                 (u"家教·校考分析", u"窗口 5 校考分析"), (u"家教·系统", u"窗口 6 规则窗")]:
+for cmd, win in [(u"家教·今日学习", u"今日学习"), (u"家教·课堂答疑", u"课堂答疑"),
+                 (u"家教·晚间日检", u"晚间日检"), (u"家教·周月检", u"周月检"),
+                 (u"家教·校考分析", u"校考分析"), (u"家教·系统", u"系统规则")]:
     body.append(u"- `%s` → %s" % (cmd, win))
 body.append(u"")
-body.append(u"每次只回三行：`窗口 N · 窗名` / `已开启｜一句话功能` / `共享层：…`。吐全文或列条款＝没装好。")
+body.append(u"每次只回三行：`窗名`（简称） / `已开启｜一句话功能` / `共享层：…`。吐全文或列条款＝没装好。")
 body.append(u"")
 body.append(u"## 四、五条定时重建要点（文本取自 assets/启动口令与定时任务话术.md 的 E/A/B/C/D 段）")
 body.append(u"")
