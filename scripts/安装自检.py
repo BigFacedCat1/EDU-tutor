@@ -97,12 +97,27 @@ z = rd(TEST) if os.path.exists(TEST) else ""
 zmiss = [n for n in range(1, 18) if (u"Z%d" % n) not in z]
 add(u"⑨", u"验收 Z1–Z17", not zmiss, u"齐" if not zmiss else u"缺 Z" + u"、Z".join(str(x) for x in zmiss))
 
-# ⑩ 写入锁与数据授权表（包外台账，本机可不跑流程）
-lock = os.path.join(ROOT, u"学情台账", u"_写入锁.md")
-if os.path.exists(os.path.dirname(lock)):
-    add(u"⑩", u"包外台账·写入锁", os.path.exists(lock), u"锁文件在")
+# ⑩ 包外台账四件（锁／核对戳／授权留痕／转交单）——查真台账目录，不是查仓库
+LED = arg("--ledger", "")
+if not (LED and os.path.isdir(LED)):
+    LED = ""
+    p = os.path.abspath(INST).rstrip("\\/")
+    for _ in range(3):
+        p = os.path.dirname(p)
+        if not p:
+            break
+        q = os.path.join(p, u"学情台账")
+        if os.path.isdir(q):
+            LED = q
+            break
+FOUR = [(u"_写入锁.md", u"写入锁"), (u"_个人信息核对戳.md", u"核对戳"),
+        (u"_数据授权与留痕.md", u"授权留痕"), (u"_跨窗转交单.md", u"转交单")]
+if LED:
+    miss4 = [n for f, n in FOUR if not os.path.exists(os.path.join(LED, f))]
+    add(u"⑩", u"包外台账四件", not miss4,
+        u"四件齐（%s）" % LED if not miss4 else u"缺 " + u"、".join(miss4) + u"（第 31／33／34／37 条会空转）")
 else:
-    add(u"⑩", u"包外台账·写入锁", True, u"本机无包外台账（开发机不跑流程），跳过", skip=True)
+    add(u"⑩", u"包外台账四件", True, u"未给 --ledger 且上级无 学情台账，跳过（开发机不跑流程）", skip=True)
 
 # ⑪ 仓库 ↔ 已安装 十文件哈希
 files = [u"安装与升级指令.md", u"README.md", u"SKILL.md", u"assets/六窗共享层与写权限.md",
