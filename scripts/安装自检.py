@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R10（2026-12-13）
+VERSION: R11（2026-12-14）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -454,7 +454,19 @@ if u"定时体检" not in s:
 add(u"㉖", u"定时特征句与体检（第 42 条）", not miss26,
     u"五条特征句齐、体检脚本在、SKILL 有口径" if not miss26 else u"缺：" + u"；".join(miss26[:4]))
 
-print(u"=== edu-tutor 安装自检 R10 ===")
+# ㉗ 防装错澄清（R2.6.25：裸 AI 会把它当 Web 应用）
+miss27 = []
+readme_t = rd(os.path.join(ROOT, "README.md"))
+inst_t = rd(os.path.join(ROOT, "安装与升级指令.md"))
+for k_ in (u"不是 Web 应用", u"作废", u"不用 pip"):
+    if k_ not in readme_t:
+        miss27.append(u"README 缺「%s」" % k_)
+if u"裸 AI" not in inst_t:
+    miss27.append(u"安装指令缺「裸 AI」澄清")
+add(u"㉗", u"防装错澄清（R2.6.25）", not miss27,
+    u"README 与指令都写明不是 Web 应用" if not miss27 else u"缺：" + u"；".join(miss27))
+
+print(u"=== edu-tutor 安装自检 R11 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
