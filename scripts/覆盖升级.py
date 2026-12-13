@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R7（R2.6.18，2026-12-13）
+VERSION: R9（R2.6.20，2026-12-13）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R8"
+VERSION = "R9"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -71,6 +71,8 @@ RULES = [
     ("R22", "改规则暗号三段式：本地学情层「改规则暗号」节缺三段式说明的，升级时只追加三条说明，答案行一字不动、绝不写入包内"),
     ("R23", "错题编号一题一号：第 4.7 步调 编号迁移.py 把老号迁成「前缀-月日-流水」（HL／RJ／ZY／XK），已有合规号不动、幂等，写 _编号迁移表.md 留痕；脚本缺失或失败只记 TODO，不中断升级"),
     ("R24", "错题库 csv 一律不进覆盖清单：包内永不带 csv，用户台账 csv 由第 4.7 步原地改写，绝不覆盖"),
+    ("R26", "家长规则补充层只读不动：包外 学情台账/家长规则补充.md 存在时只读（报条数与基准版本，写进交接单「一·五」段），绝不删、绝不改、绝不合并进包内文件；与本次 CHANGED_RULES 重合的条号点名提示「已挂起、默认按新版跑」"),
+    ("R27", "改动条号清单 CHANGED_RULES 由发版人手工维护：每次发版把本次改过的 SKILL 条号写进去，升级器靠它判断与补充层是否冲突；漏写只会少提示，不会误删文件"),
 ]
 
 # ---------- 参数 ----------
@@ -1068,6 +1070,47 @@ else:
     say("（预演，不跑自检）")
 say("")
 
+# ---------- 6.5 家长规则补充层（R26：只读不动） ----------
+# 每次发版改这一行：本次升级改动过的条号。补条号用字符串，比较用去空格后相等。
+CHANGED_RULES = ["26", "27", "40", "41"]
+
+def read_rule_supplement(ledger):
+    """只读家长规则补充层。返回 (路径, 基准版本, 有效行列表)。不写、不删、不合并。"""
+    if not ledger:
+        return (None, None, [])
+    p = os.path.join(ledger, u"家长规则补充.md")
+    if not os.path.isfile(p):
+        return (None, None, [])
+    base = None
+    rows = []
+    try:
+        for line in rd(p).split("\n"):
+            s = line.strip()
+            m = re.match(u"^基准版本\\s*=\\s*(\\S+)", s)
+            if m:
+                base = m.group(1).strip(u"`*_ ")
+                continue
+            if not s or s.startswith(u"#") or s.startswith(u">") or s.startswith(u"|"):
+                continue
+            parts = [x.strip() for x in s.split(u"｜")]
+            if len(parts) >= 2 and re.match(r"^\d+$", parts[0]) and parts[1] in (u"改", u"加", u"废"):
+                rows.append(parts)
+    except Exception:
+        return (p, base, [])
+    return (p, base, rows)
+
+SUP_P, SUP_BASE, SUP_ROWS = read_rule_supplement(LEDGER)
+SUP_HIT = []
+if SUP_ROWS:
+    for r in SUP_ROWS:
+        no = str(int(r[0]))
+        if no in CHANGED_RULES and r[1] != u"废":
+            SUP_HIT.append(no)
+    SUP_HIT = sorted(set(SUP_HIT), key=lambda x: int(x))
+    say("[规则补充] 读到 %d 条（基准版本 %s），只读不动" % (len(SUP_ROWS), SUP_BASE or u"未写"))
+    if SUP_HIT:
+        say("[规则补充] 与本次改动重合的条号：%s → 默认按新版跑，那条标挂起" % u"、".join(u"第 %s 条" % x for x in SUP_HIT))
+
 # ---------- 7. 交接单 ----------
 say("—— 第 7 步：生成升级交接单 ——")
 todo = []
@@ -1091,6 +1134,24 @@ body.append(u"- 新增 %d 个文件：%s" % (len(CHANGED["add"]), u"、".join(CH
 body.append(u"- 更新 %d 个文件：%s" % (len(CHANGED["mod"]), u"、".join(CHANGED["mod"]) or u"无"))
 body.append(u"- 未变 %d 个；受保护没动：%s" % (CHANGED["same"], u"、".join(CHANGED["skip"]) or u"无"))
 body.append(u"- 数据没动：本地学情、包外台账、教材 PDF 与照片、飞书 5 张表")
+body.append(u"")
+body.append(u"## 一·五、家长规则补充层（不在覆盖范围，原样保留）")
+body.append(u"")
+if SUP_ROWS:
+    body.append(u"- 文件：`%s`　共 **%d 条**，基准版本 `%s`" % (SUP_P, len(SUP_ROWS), SUP_BASE or u"未写"))
+    body.append(u"- 本次升级改动条号：%s" % (u"、".join(u"第 %s 条" % x for x in CHANGED_RULES) or u"无"))
+    if SUP_HIT:
+        body.append(u"- **重合 %d 条：%s**。这几条默认按包内新版跑，你那份已标「挂起」（原文没删）。要沿用你的，开系统规则窗回一句「沿用」；要跟新版，回「跟新版」。" %
+                    (len(SUP_HIT), u"、".join(u"第 %s 条" % x for x in SUP_HIT)))
+        body.append(u"- 不回答就一直按新版跑——这是安全默认值：家长不懂时后果只落在「个性化暂时失效、可恢复」，不会让系统朝错的方向跑。")
+    else:
+        body.append(u"- 没有条号与本次改动重合，补充层照常生效。")
+    body.append(u"- 改前备份由系统规则窗负责：每次落笔前整份复制到 `学情台账/_备份规则补充-YYYYMMDD/`，可一键退回上一版。")
+else:
+    body.append(u"- 本机没有 `学情台账/家长规则补充.md`（不是错误，是还没人改过规则）。")
+    body.append(u"- 以后家长要改规则，**只写这个文件**：`学情台账/家长规则补充.md`，一行一条 `条号｜动作（改／加／废）｜新内容｜日期`。")
+    body.append(u"- **不要改 `SKILL.md`、`references/V2.1.3-完整规则.md`、`assets/` 下任何文件**——那些在覆盖范围内，写进去下次升级必被冲掉。")
+    body.append(u"- 空模板在包内 `assets/台账模板/家长规则补充.md`，照格式填到包外那份即可。")
 body.append(u"")
 body.append(u"## 二、你还剩三件事（平台边界，脚本做不了）")
 body.append(u"")

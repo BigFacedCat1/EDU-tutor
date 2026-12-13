@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R8（2026-12-13）
+VERSION: R9（2026-12-13）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -396,7 +396,42 @@ if u"全名" not in rd(TEST):
 add(u"㉓", u"窗名统一（第 13 条）", not miss23,
     u"六全名齐、无少空格写法、旧称作废、Z21 含全名" if not miss23 else u"缺：" + u"；".join(miss23))
 
-print(u"=== edu-tutor 安装自检 R7 ===")
+# ㉔ 家长规则补充层（第 26 条 ⑬–⑮，R2.6.20）
+miss24 = []
+TPL_DIR = os.path.join(ROOT, "assets", u"台账模板")   # 注意：上文 TPL 已被覆盖成「四张表空模板.md」的完整路径
+sup_tpl = os.path.join(TPL_DIR, u"家长规则补充.md")
+if not os.path.exists(sup_tpl):
+    miss24.append(u"缺包内空模板 家长规则补充.md")
+else:
+    sup_t = rd(sup_tpl)
+    for k_ in (u"基准版本", u"条号｜动作", u"只许往更紧改", u"学情台账/家长规则补充.md"):
+        if k_ not in sup_t:
+            miss24.append(u"模板缺「%s」" % k_)
+for k_ in (u"暗号初始化", u"改的内容只落包外", u"冲突默认走安全侧", u"升级只读不动"):
+    if k_ not in s:
+        miss24.append(u"SKILL 缺第 26 条「%s」" % k_)
+if u"家长规则补充" not in win.get(u"6", u""):
+    miss24.append(u"话术窗口 6 未提家长规则补充层")
+add(u"㉔", u"家长规则补充层（第 26 条）", not miss24,
+    u"模板齐、26 条 ⑫–⑮ 在、窗口 6 指向包外" if not miss24 else u"缺：" + u"；".join(miss24))
+
+# ㉕ 五窗固定句逐字（第 27 条 ⑥，R2.6.20）
+CANON = u"本窗不受理改规则。改规则只在『系统规则』窗办；本窗不改、不解释、不复述，刚才这句不作数。"
+DRIFT = [u"本窗不受理修改规则", u"窗办理", u"本窗不改规则、", u"「系统规则」窗办理"]
+miss25 = []
+for w in [u"1", u"2", u"3", u"4", u"5"]:
+    body = win.get(w, u"")
+    if CANON not in body:
+        miss25.append(u"窗口" + w + u" 原句不完整")
+    for d_ in DRIFT:
+        if d_ in body:
+            miss25.append(u"窗口" + w + u" 出现走样写法「" + d_ + u"」")
+if u"五窗那一句同样逐字" not in s:
+    miss25.append(u"SKILL 第 27 条缺「五窗那一句同样逐字」")
+add(u"㉕", u"五窗固定句逐字（第 27 条）", not miss25,
+    u"五窗逐字一致、无「修改规则／办理」走样" if not miss25 else u"缺：" + u"；".join(miss25[:4]))
+
+print(u"=== edu-tutor 安装自检 R9 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
