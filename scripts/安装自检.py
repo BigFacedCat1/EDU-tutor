@@ -287,7 +287,26 @@ if leak:
 add(u"⑲", u"改规则配对三段式", not miss19,
     u"上句 AI 出／下句家长出／通过才问改什么，包内无答案" if not miss19 else u"缺：" + u"、".join(miss19))
 
-print(u"=== edu-tutor 安装自检 R3 ===")
+# ⑳ 语音友好输出（第 38 条）：规则在、六窗提示词各带一句、播报脚本在
+BC = os.path.join(ROOT, "scripts", u"播报整理.py")
+bc_txt = rd(BC) if os.path.exists(BC) else u""
+ok38 = (u"38. **语音友好输出" in s) and (u"12月14日" in s) and (u"第 92 页" in s) \
+    and (u"连字符只准出现在编号里" in s) and (u"Z19" in s)
+n_line = w6.count(u"数字要念得清（第 38 条）") if w6 else 0
+ok_bc = (u"VERSION" in bc_txt) and (u"RULES" in bc_txt) and (u"--text" in bc_txt) and (u"--rules" in bc_txt)
+miss20 = []
+if not ok38:
+    miss20.append(u"第 38 条缺或量词不全")
+if n_line < 6:
+    miss20.append(u"六窗提示词只 %d/6 处带念读句" % n_line)
+if not ok_bc:
+    miss20.append(u"播报整理.py 缺关键参数")
+if u"Z19" not in rd(TEST):
+    miss20.append(u"验收缺 Z19")
+add(u"⑳", u"语音友好输出（第 38 条）", not miss20,
+    u"第 38 条＋六窗 6/6＋播报整理.py＋Z19 齐" if not miss20 else u"缺：" + u"、".join(miss20))
+
+print(u"=== edu-tutor 安装自检 R4 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
