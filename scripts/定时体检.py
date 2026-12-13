@@ -48,6 +48,9 @@ ORDER = [("D", ["睡前阅读"]),
          ("C", ["周"]),
          ("B", ["晚间日检"])]
 WNAME = {"E": u"今日学习", "A": u"课堂答疑", "B": u"晚间日检", "C": u"周 · 月检", "D": u"睡前阅读"}
+# 念法：cron 原文只给机器看，回执与播报一律写这个（第 38 条：不许用「-」表示范围）
+SPOKEN = {"E": u"工作日 17:00", "A": u"工作日 18:30", "B": u"周一到周四 18:45",
+          "C": u"周五 19:00", "D": u"每天 21:40"}
 
 
 def arg(name, default=None):
@@ -106,21 +109,31 @@ def guess_no(title):
 
 
 def parse_stamp(text):
-    """解析戳表格 -> {条号: dict}"""
+    """解析戳表格 -> {条号: dict}。按表头找列，兼容旧 8 列与新 9 列（加了「念法」列）。"""
     rows = {}
+    hdr = None
     for line in text.split("\n"):
         s = line.strip()
         if not s.startswith("|"):
             continue
         cells = [c.strip() for c in s.strip("|").split("|")]
-        if len(cells) < 7:
+        if hdr is None:
+            if cells and cells[0] == u"条":
+                hdr = cells
             continue
-        no = cells[0]
-        if no not in ("E", "A", "B", "C", "D"):
+        if not cells or cells[0] not in ("E", "A", "B", "C", "D"):
             continue
-        rows[no] = {"title": cells[1], "cron": cells[2], "jid": cells[3],
-                    "head": cells[4], "cues": cells[5], "ver": cells[6],
-                    "date": cells[7] if len(cells) > 7 else u""}
+
+        def get(*keys):
+            for i, h in enumerate(hdr):
+                for k in keys:
+                    if k in h:
+                        return cells[i] if i < len(cells) else u""
+            return u""
+
+        rows[cells[0]] = {"title": get(u"标题"), "cron": get(u"cron"), "jid": get(u"job"),
+                          "head": get(u"query"), "cues": get(u"特征句"), "ver": get(u"版本"),
+                          "date": get(u"日期")}
     return rows
 
 
@@ -154,11 +167,11 @@ def judge(specs, stamps, cur):
 def stamp_tpl(specs, cur):
     L = [u"# 定时任务戳（本机五条定时的新旧记录，由系统规则窗写）", u"",
          u"版本=%s" % cur, u"",
-         u"| 条 | 任务标题 | cron | cron_job_id | query 前 20 字 | 含特征句 | 版本 | 日期 |",
-         u"|---|---|---|---|---|---|---|---|"]
+         u"| 条 | 任务标题 | 时点（念法） | cron 原文（只给机器看，不念） | cron_job_id | query 前 20 字 | 含特征句 | 版本 | 日期 |",
+         u"|---|---|---|---|---|---|---|---|---|"]
     for no, title, cron, cues in specs:
-        L.append(u"| %s | %s | %s | （读回填） | （读回填） | 全 %d 句 | %s | YYYY-MM-DD |"
-                 % (no, title, cron, len(cues), cur))
+        L.append(u"| %s | %s | %s | `%s` | （读回填） | （读回填） | 全 %d 句 | %s | YYYY-MM-DD |"
+                 % (no, title, SPOKEN.get(no, u""), cron, len(cues), cur))
     L.append(u"")
     L.append(u"写这一行的时间是「你回读 query 原文、确认特征句都在」之后；没回读不许写「全」。")
     return "\n".join(L)
