@@ -123,7 +123,7 @@ for ln in tl:
         add("3", u"换册", u"｜".join(p[1:5]), days_since(p[1]) if len(p) > 1 else None)
     # C 类：规则变更 → 只报给窗口 1（汇总口），避免六窗各刷一遍同样的提示
     elif ln.startswith(u"规则变更"):
-        add("1", u"口径", u"规则变更 %s（%s）：请各窗重贴切换头" % (p[2] if len(p) > 2 else u"?", p[1] if len(p) > 1 else u""),
+        add("1", u"口径", u"规则变更 %s（%s）：请各窗发一句口令（或贴切换头）" % (p[2] if len(p) > 2 else u"?", p[1] if len(p) > 1 else u""),
             days_since(p[1]) if len(p) > 1 else None)
 
 # ---------- 3) 复查到期（S2 表） ----------

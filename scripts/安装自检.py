@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R5（2026-12-13）
+VERSION: R6（2026-12-13）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -336,7 +336,34 @@ if u"Z20" not in rd(TEST):
 add(u"㉑", u"一题一号（第 39 条）", not miss21,
     u"四前缀 HL/RJ/ZY/XK＋号形＋编号迁移.py＋模板四列＋六窗 6/6＋Z20 齐" if not miss21 else u"缺：" + u"、".join(miss21))
 
-print(u"=== edu-tutor 安装自检 R5 ===")
+
+# ㉒ 对外只说窗名（第 30／35 条）：固定句去编号、六窗口话改「已就位」、编号不带「回炉」
+ok30b = (u"这不是本窗的活。请到「XX」办；本窗只指路，不代办。" in s) \
+    and (u"（窗口 N）办" not in s)
+n_winref = w6.count(u"（窗口 N）办") + w6.count(u"（窗口 N ）办") if w6 else 0
+n_ready = w6.count(u"贴完请回「已就位」") if w6 else 0
+n_oldhead = w6.count(u"你现在是「窗口 ") if w6 else 0
+n_huilu = s.count(u"HL 回炉") + s.count(u"HL</code> 回炉")
+ok35b = u"升级后不用重贴" in s
+miss22 = []
+if not ok30b:
+    miss22.append(u"第 30 条固定句仍带窗口编号")
+if n_winref:
+    miss22.append(u"话术还有 %d 处「（窗口 N）办」" % n_winref)
+if n_ready < 6:
+    miss22.append(u"六窗口话只 %d/6 用「已就位」" % n_ready)
+if n_oldhead:
+    miss22.append(u"话术段首仍有 %d 处「窗口 N」" % n_oldhead)
+if n_huilu:
+    miss22.append(u"编号仍带「回炉」")
+if not ok35b:
+    miss22.append(u"第 35 条缺「升级后不用重贴」")
+if u"Z21" not in rd(TEST):
+    miss22.append(u"验收缺 Z21")
+add(u"㉒", u"对外只说窗名", not miss22,
+    u"固定句用简称、六窗口话改「已就位」、编号无「回炉」、Z21 齐" if not miss22 else u"缺：" + u"、".join(miss22))
+
+print(u"=== edu-tutor 安装自检 R6 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
