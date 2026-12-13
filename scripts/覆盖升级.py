@@ -54,7 +54,7 @@ RULES = [
     ("R05", "包外五张纸缺就照模板建、有就不动：_跨窗转交单.md、_写入锁.md、_个人信息核对戳.md、_数据授权与留痕.md，外加减 _共享层变更日志.md（写首行）"),
     ("R06", "历史进度线索缺状态位的，只在「确无对应进度落表」时才补 状态=待落表，绝不改原行内容"),
     ("R07", "错题补填类欠账无法判断，只列清单，不改台账"),
-    ("R08", "覆盖后必跑安装自检；自检不合格则升级判为未完成，回执写「未完成」"),
+    ("R08", "覆盖后必跑安装自检；自检不合格则升级判为未完成，回执写「未完成」；找到台账时必须把 --ledger 传给自检，否则 ⑩ 包外四件与 ⑬ 真台账册次在用户机上永远 SKIP"),
     ("R09", "降级（新包版本低于已装版本）默认拒绝，需 --force-downgrade"),
     ("R10", "每次运行落一份《升级交接单》，六段口令与五条 query 的关键词写进去，供人直接复制"),
     ("R11", "同一命令重复执行结果一致：已升级过再跑，只报「无文件变化」并复跑自检"),
@@ -1028,7 +1028,10 @@ SC_PASS = ""
 SC_TOTAL = 18
 if not DRY:
     try:
-        r = subprocess.run([sys.executable, sc, "--root", SRC, "--inst", INST],
+        _sc_cmd = [sys.executable, sc, "--root", SRC, "--inst", INST]
+        if LEDGER and os.path.isdir(LEDGER):
+            _sc_cmd += ["--ledger", LEDGER]
+        r = subprocess.run(_sc_cmd,
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         out = (r.stdout or "") + (r.stderr or "")
         print(out.rstrip())
