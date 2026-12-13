@@ -190,6 +190,15 @@ ok17 = not miss_t2
 detail17 = u"A–E 已带扫待办／挂单／状态位" if ok17 else (u"缺：" + u"、".join(miss_t2))
 add(u"⑰", u"定时同源（A–E）", ok17, detail17)
 
+# ⑱ 覆盖升级器（老用户一键升级入口）
+up = os.path.join(ROOT, "scripts", u"覆盖升级.py")
+up_txt = rd(up) if os.path.exists(up) else u""
+up_ok = (os.path.exists(up) and ("VERSION" in up_txt) and ("RULES" in up_txt)
+         and ("--dry-run" in up_txt or "--dry-run" in up_txt)
+         and ("--rollback" in up_txt) and (u"本地学情-S卷.md" in up_txt))
+add(u"⑱", u"覆盖升级器", up_ok,
+    u"在，含 VERSION／规则清单／预演／回滚／学情保护" if up_ok else u"缺 scripts/覆盖升级.py 或缺关键参数")
+
 print(u"=== edu-tutor 安装自检 R2 ===")
 p = f = k = 0
 for no, name, st, detail in R:

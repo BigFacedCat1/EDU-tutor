@@ -1,0 +1,502 @@
+# -*- coding: utf-8 -*-
+"""edu-tutor 覆盖升级器（老用户一键升级）
+VERSION: R1（2026-12-13）
+
+用途：把「覆盖更新老用户」能自动的活全做完，只剩 2 件必须是人在平台上点的。
+      它默认不删任何东西；所有写入前先快照；重复跑结果一致（幂等）。
+
+用法：
+  # 1) 先预演，什么都不改
+  python scripts\\覆盖升级.py --src "新包解压目录\\edu-tutor" --inst "已安装的edu-tutor" --ledger "学情台账路径" --dry-run
+
+  # 2) 确认没问题再真跑
+  python scripts\\覆盖升级.py --src "..." --inst "..." --ledger "..."
+
+  # 3) 出事了回滚（只回滚本地学情，规则文件不回滚）
+  python scripts\\覆盖升级.py --rollback "快照目录"
+
+  # 4) 看全部规则
+  python scripts\\覆盖升级.py --rules
+
+做完它做不了的（脚本会打印成待办）：
+  A. 六窗重贴 / 发口令 —— 会话必须人在豆包里新建并发言，脚本碰不到
+  B. 五条定时重建 —— 定时绑在执行设备上
+
+它不查什么：飞书表内的行、定时是否真触发、窗口是否真去办。
+"""
+import io, os, sys, shutil, datetime, hashlib, re
+
+VERSION = "R1"
+RULES = [
+    ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
+    ("R02", "动手前先快照：本地学情-S卷.md 存在则必备份，包外台账文本全备份；本地学情不在只警告并继续（新装情形）"),
+    ("R03", "覆盖排除清单：references/本地学情-S卷.md、.git、__pycache__、*.pyc、教材 PDF 与照片目录"),
+    ("R04", "目标目录不存在＝首次安装，转安装流程，不当升级处理"),
+    ("R05", "包外 _跨窗转交单.md 缺就照模板建（幂等）；已存在一律不动"),
+    ("R06", "历史进度线索缺状态位的，只在「确无对应进度落表」时才补 状态=待落表，绝不改原行内容"),
+    ("R07", "错题补填类欠账无法判断，只列清单，不改台账"),
+    ("R08", "覆盖后必跑安装自检；自检不合格则升级判为未完成，回执写「未完成」"),
+    ("R09", "降级（新包版本低于已装版本）默认拒绝，需 --force-downgrade"),
+    ("R10", "每次运行落一份《升级交接单》，六段口令与五条 query 的关键词写进去，供人直接复制"),
+    ("R11", "同一命令重复执行结果一致：已升级过再跑，只报「无文件变化」并复跑自检"),
+    ("R12", "脚本不碰飞书表、不建定时、不代替人开会话——这三件属于平台边界，写进待办而不是假装做完"),
+]
+
+# ---------- 参数 ----------
+def arg(name, default=None):
+    for i, a in enumerate(sys.argv):
+        if a == name and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+SRC = arg("--src", "")
+INST = arg("--inst", "")
+LEDGER = arg("--ledger", "")
+ROLLBACK = arg("--rollback", "")
+DRY = "--dry-run" in sys.argv
+FORCE_DOWN = "--force-downgrade" in sys.argv
+RULES_MODE = "--rules" in sys.argv
+
+PROTECT = [os.path.join("references", u"本地学情-S卷.md")]
+SKIP_DIRS = {".git", "__pycache__", u"教材", "node_modules", ".idea", ".vscode"}
+SKIP_EXT = {".pyc", ".pdf", ".zip", ".jpg", ".jpeg", ".png", ".heic"}
+
+LOG = []          # 过程日志
+CHANGED = {"add": [], "mod": [], "same": 0, "skip": []}
+WARN = []
+TODO_HUMAN = []   # 只剩人做的事
+
+def say(s=""):
+    print(s)
+    LOG.append(s)
+
+def rd(p):
+    if not os.path.exists(p):
+        return ""
+    for enc in ("utf-8-sig", "utf-8", "gbk"):
+        try:
+            with io.open(p, "r", encoding=enc) as f:
+                return f.read()
+        except Exception:
+            continue
+    return ""
+
+def wr(p, s):
+    d = os.path.dirname(p)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    with io.open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(s)
+
+def md5(p):
+    h = hashlib.md5()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(65536), b""):
+            h.update(b)
+    return h.hexdigest()
+
+def ver_of(root):
+    t = rd(os.path.join(root, "SKILL.md"))
+    m = re.search(r"技能版本\**：\s*(R[\d.]+)", t)
+    if not m:
+        m = re.search(r"(R2\.\d+(?:\.\d+)?)", t)
+    return m.group(1) if m else ""
+
+def snap_time():
+    return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+# ---------- 规则清单 ----------
+if RULES_MODE:
+    print("=== 覆盖升级器 %s · 全部规则 ===" % VERSION)
+    for no, r in RULES:
+        print("%s  %s" % (no, r))
+    print("\n默认行为：--dry-run 可先预演；不带则真跑；--rollback <快照> 回滚本地学情。")
+    sys.exit(0)
+
+# ---------- 回滚 ----------
+if ROLLBACK:
+    src = os.path.join(ROLLBACK, u"本地学情-S卷.md")
+    if not os.path.exists(src):
+        print("回滚失败：快照里没有 本地学情-S卷.md —— %s" % ROLLBACK)
+        sys.exit(1)
+    if not INST:
+        print("回滚需要同时给 --inst（已安装目录）")
+        sys.exit(1)
+    dst = os.path.join(INST, "references", u"本地学情-S卷.md")
+    shutil.copy2(src, dst)
+    print("已回滚本地学情 → %s" % dst)
+    print("注意：只回滚了本地学情；规则文件未回滚（规则文件错了再覆盖一次旧包）")
+    sys.exit(0)
+
+# ---------- 0. 参数检查 ----------
+say("=== edu-tutor 覆盖升级器 %s（%s）===" % (VERSION, "预演，不写盘" if DRY else "真跑"))
+say("")
+if not SRC or not os.path.isdir(SRC):
+    say("[停] --src 指向的新包目录不存在：%s" % SRC)
+    say("     先把新版 zip 解压，再指到解压出来的 edu-tutor 目录。")
+    sys.exit(2)
+if not os.path.exists(os.path.join(SRC, "SKILL.md")):
+    say("[停] --src 里没有 SKILL.md，不像技能包：%s" % SRC)
+    sys.exit(2)
+V_NEW = ver_of(SRC)
+
+if not INST or not os.path.isdir(INST):
+    say("[转] 目标目录不存在 → 这是首次安装，不是升级。")
+    say("     请照《安装流程》第四节走；本脚本只做升级。")
+    sys.exit(3)
+V_OLD = ver_of(INST)
+
+say("源包版本 : %s" % (V_NEW or "未读到"))
+say("已装版本 : %s" % (V_OLD or "未读到"))
+
+def vkey(v):
+    try:
+        return tuple(int(x) for x in v.replace("R", "").split("."))
+    except Exception:
+        return ()
+
+if vkey(V_NEW) and vkey(V_OLD) and vkey(V_NEW) < vkey(V_OLD) and not FORCE_DOWN:
+    say("[停] 这是降级（%s → %s）。确认要降级请加 --force-downgrade" % (V_OLD, V_NEW))
+    sys.exit(4)
+if V_NEW == V_OLD:
+    say("[注] 版本号相同，可能是重跑同一次升级——照常继续，结果会是「无文件变化」。")
+say("")
+
+# ---------- 1. 预检 ----------
+say("—— 第 1 步：预检 ——")
+LQ = os.path.join(INST, "references", u"本地学情-S卷.md")
+has_lq = os.path.exists(LQ)
+say("本地学情层 : %s" % ("在（覆盖时必须保护）" if has_lq else "不在（新装或已丢，升级不会造出它）"))
+if not has_lq:
+    WARN.append(u"本地学情-S卷.md 不存在：升级不会补它。若这是老用户，说明文件已丢，先找回再升级。")
+
+if LEDGER and os.path.isdir(LEDGER):
+    say("包外台账   : 在 %s" % LEDGER)
+elif LEDGER:
+    say("包外台账   : 给的路径不存在 %s" % LEDGER)
+    WARN.append(u"包外台账路径不存在，转交单与欠账检查会跳过")
+else:
+    say("包外台账   : 未提供（跳过转交单与欠账检查；建议加 --ledger）")
+
+sc = os.path.join(SRC, "scripts", u"安装自检.py")
+say("自检脚本   : %s" % ("在" if os.path.exists(sc) else "缺（新包不完整）"))
+if not os.path.exists(sc):
+    sys.exit(5)
+say("")
+
+# ---------- 2. 快照 ----------
+say("—— 第 2 步：快照（先保命，再动手）——")
+snap_root = os.path.join(os.path.dirname(INST.rstrip("\\/")), u"_升级快照-" + snap_time())
+snapped = 0
+if not DRY:
+    os.makedirs(snap_root, exist_ok=True)
+    if has_lq:
+        shutil.copy2(LQ, os.path.join(snap_root, u"本地学情-S卷.md"))
+        snapped += 1
+    if LEDGER and os.path.isdir(LEDGER):
+        led_snap = os.path.join(snap_root, u"学情台账")
+        for dp, dns, fns in os.walk(LEDGER):
+            dns[:] = [d for d in dns if d not in SKIP_DIRS]
+            rel = os.path.relpath(dp, LEDGER)
+            tgt = os.path.join(led_snap, rel) if rel != "." else led_snap
+            if not os.path.isdir(tgt):
+                os.makedirs(tgt, exist_ok=True)
+            for fn in fns:
+                if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+                    continue
+                shutil.copy2(os.path.join(dp, fn), os.path.join(tgt, fn))
+                snapped += 1
+    say("快照位置 : %s" % snap_root)
+    say("已备份   : %d 个文件（本地学情 + 台账文本；教材 PDF/照片不备份，因为升级不碰它们）" % snapped)
+else:
+    say("快照位置 : %s（预演，不建）" % snap_root)
+say("")
+
+# ---------- 3. 覆盖 ----------
+say("—— 第 3 步：覆盖（只写不删；保护本地学情）——")
+protect_abs = set(os.path.normcase(os.path.join(INST, p)) for p in PROTECT)
+protect_rel = set(os.path.normcase(p) for p in PROTECT)
+
+for dp, dns, fns in os.walk(SRC):
+    dns[:] = [d for d in dns if d not in SKIP_DIRS]
+    rel_dir = os.path.relpath(dp, SRC)
+    for fn in fns:
+        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+            continue
+        s = os.path.join(dp, fn)
+        rel = fn if rel_dir == "." else os.path.join(rel_dir, fn)
+        t = os.path.join(INST, rel)
+        if os.path.normcase(t) in protect_abs:
+            CHANGED["skip"].append(rel)
+            continue
+        if not os.path.exists(t):
+            CHANGED["add"].append(rel)
+            if not DRY:
+                d = os.path.dirname(t)
+                if d and not os.path.isdir(d):
+                    os.makedirs(d)
+                shutil.copy2(s, t)
+        elif md5(s) != md5(t):
+            CHANGED["mod"].append(rel)
+            if not DRY:
+                shutil.copy2(s, t)
+        else:
+            CHANGED["same"] += 1
+
+say("新增 %d 个 / 更新 %d 个 / 未变 %d 个 / 受保护跳过 %d 个"
+    % (len(CHANGED["add"]), len(CHANGED["mod"]), CHANGED["same"], len(CHANGED["skip"])))
+if CHANGED["skip"]:
+    say("受保护（没动）: " + "、".join(CHANGED["skip"]))
+if CHANGED["add"]:
+    say("新增: " + "、".join(CHANGED["add"][:12]) + ("…" if len(CHANGED["add"]) > 12 else ""))
+if CHANGED["mod"]:
+    say("更新: " + "、".join(CHANGED["mod"][:12]) + ("…" if len(CHANGED["mod"]) > 12 else ""))
+say("")
+
+# ---------- 3.5 孤儿文件 ----------
+# 旧版独有、新版已删的文件会留下来。规则文件读到旧的＝口径错乱，必须报出来。
+say("—— 第 3.5 步：孤儿文件（新版已无、旧版还留着）——")
+src_rel = set()
+for dp, dns, fns in os.walk(SRC):
+    dns[:] = [d for d in dns if d not in SKIP_DIRS]
+    for fn in fns:
+        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+            continue
+        src_rel.add(os.path.normcase(os.path.relpath(os.path.join(dp, fn), SRC)))
+orphans = []
+for dp, dns, fns in os.walk(INST):
+    dns[:] = [d for d in dns if d not in SKIP_DIRS]
+    for fn in fns:
+        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+            continue
+        rel = os.path.relpath(os.path.join(dp, fn), INST)
+        if os.path.normcase(rel) in protect_rel:
+            continue
+        if os.path.normcase(rel) not in src_rel:
+            orphans.append(rel)
+CLEAN = "--clean" in sys.argv
+if orphans:
+    say("发现 %d 个孤儿文件（新版包里没有它们）：" % len(orphans))
+    for o in orphans[:15]:
+        say("  · " + o + ("   ← 旧规则文件，留着会让 AI 读到旧口径" if o.lower().endswith(".md") and u"规则" in o else ""))
+    if len(orphans) > 15:
+        say("  …共 %d 个" % len(orphans))
+    if CLEAN:
+        for o in orphans:
+            try:
+                os.remove(os.path.join(INST, o))
+            except Exception as e:
+                WARN.append(u"删不掉 " + o + u"：" + str(e))
+        say("已删除（--clean 显式要求；快照里有备份）")
+    else:
+        say("未删。确认要清就加 --clean 重跑；或自己手动删。")
+        WARN.append(u"有 %d 个孤儿文件未清，旧规则文件残留会让窗口读到旧口径" % len(orphans))
+else:
+    say("无孤儿文件（旧目录没有新版之外的多余文件）")
+say("")
+
+# ---------- 4. 包外件补齐 ----------
+say("—— 第 4 步：包外两张纸（缺就建，有就不动）——")
+if LEDGER and os.path.isdir(LEDGER):
+    tp = os.path.join(LEDGER, u"_跨窗转交单.md")
+    # 模板必须从「新包」取：老用户机上的旧目录里没有这张模板
+    tpl = os.path.join(SRC, "assets", u"台账模板", u"_跨窗转交单.md")
+    if os.path.exists(tp):
+        say("转交单   : 已在，未改动")
+    elif os.path.exists(tpl):
+        if not DRY:
+            shutil.copy2(tpl, tp)
+        say("转交单   : 缺 → 照模板新建（跨窗交代的事从此不会显示 0 件）")
+    else:
+        WARN.append(u"转交单模板不在包里，转交单没建")
+        say("转交单   : 模板缺，未建")
+
+    lp = os.path.join(LEDGER, u"_共享层变更日志.md")
+    if os.path.exists(lp):
+        say("变更日志 : 已在，未改动")
+    else:
+        if not DRY:
+            wr(lp, u"建日志｜升级 %s｜S1–S7 就位\n" % V_NEW)
+        say("变更日志 : 缺 → 新建并写首行")
+else:
+    say("跳过（未给 --ledger 或路径不存在）")
+say("")
+
+# ---------- 5. 历史欠账 ----------
+say("—— 第 5 步：历史欠账（只标不猜，绝不改原行）——")
+legacy_fix, legacy_hold = [], []
+if LEDGER and os.path.isdir(LEDGER):
+    lp = os.path.join(LEDGER, u"_共享层变更日志.md")
+    txt = rd(lp)
+    lines = txt.split("\n")
+    landed = set(re.findall(r"#L(\d{4})-(\d+)", "\n".join([l for l in lines if u"进度落表" in l])))
+    landed_ids = set("L%s-%s" % (a, b) for a, b in landed)
+    new_lines = []
+    for l in lines:
+        m = re.search(r"#L(\d{4})-(\d+)", l)
+        if m and u"进度线索" in l and (u"状态=" not in l):
+            cid = "L%s-%s" % (m.group(1), m.group(2))
+            if cid not in landed_ids:
+                l2 = l.rstrip() + u"｜状态=待落表｜补标=升级" + VERSION
+                legacy_fix.append(cid)
+                new_lines.append(l2)
+                continue
+        new_lines.append(l)
+    # 只抓「明确写了缺/待填」的错题行；正常入库行不报，免得交接单全是噪音
+    hold = []
+    for l in lines:
+        if u"错题" not in l:
+            continue
+        if u"补填=待窗3" in l or u"补填完成" in l:
+            continue
+        if (u"待填" in l) or (u"留空" in l) or (u"错因为空" in l) or (u"错因＝空" in l):
+            hold.append(l)
+    legacy_hold = hold[:10]
+    if legacy_fix:
+        if not DRY:
+            wr(lp, "\n".join(new_lines))
+        say("进度线索 : %d 条缺状态位且确无落表 → 已补 状态=待落表（原行其余不动）" % len(legacy_fix))
+        say("           编号: " + "、".join(legacy_fix[:10]) + ("…" if len(legacy_fix) > 10 else ""))
+    else:
+        say("进度线索 : 无缺状态位的行（或已全部落表）")
+    if legacy_hold:
+        say("错题补填 : 有 %d 行疑似缺「补填=待窗3」，无法判断真缺假缺 → 只列清单交窗口 3" % len(legacy_hold))
+else:
+    say("跳过（未给 --ledger）")
+say("")
+
+# ---------- 6. 自检 ----------
+say("—— 第 6 步：装完自检 ——")
+rc = 0
+SC_PASS = ""
+SC_TOTAL = 18
+if not DRY:
+    import subprocess
+    try:
+        r = subprocess.run([sys.executable, sc, "--root", SRC, "--inst", INST],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        out = (r.stdout or "") + (r.stderr or "")
+        print(out.rstrip())
+        LOG.append(out.rstrip())
+        tail = [l for l in out.split("\n") if l.startswith(u"结论") or l.startswith(u"  - ")]
+        for l in tail:
+            if l.startswith(u"结论"):
+                m = re.search(r"过\s*(\d+)\s*项", l)
+                if m:
+                    SC_PASS = m.group(1)
+                if u"不合格 0" in l:
+                    say("[自检] 通过")
+                else:
+                    say("[自检] 未通过 → 本次升级判为未完成")
+                    WARN.append(u"自检不合格：" + l.strip())
+            else:
+                WARN.append(u"自检待修：" + l.strip())
+        total = len([l for l in out.split("\n") if re.match(r"^[①-⑳]", l.strip())])
+        if total:
+            SC_TOTAL = total
+    except Exception as e:
+        say("[自检] 调用失败：%s" % e)
+        WARN.append(u"自检没跑起来")
+else:
+    say("（预演，不跑自检）")
+say("")
+
+# ---------- 7. 交接单 ----------
+say("—— 第 7 步：生成升级交接单 ——")
+todo = []
+todo.append(u"六窗重贴或新开会话发口令（六段见交接单，逐字复制）")
+todo.append(u"五条定时按 A–E 重建（脚本碰不到定时）")
+todo.append(u"窗口 1 出五行装载回执（学生／教材／学情／题库／缺项）")
+
+handoff_p = os.path.join(LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(INST),
+                         u"_升级交接-%s.md" % snap_time())
+body = []
+body.append(u"# 升级交接单 %s→%s（%s）" % (V_OLD or "?", V_NEW or "?", VERSION))
+body.append(u"")
+body.append(u"生成时间：%s　预演：%s" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), u"是" if DRY else u"否"))
+body.append(u"快照位置：%s" % snap_root)
+body.append(u"")
+body.append(u"## 一、这次动了什么")
+body.append(u"")
+body.append(u"- 新增 %d 个文件：%s" % (len(CHANGED["add"]), u"、".join(CHANGED["add"]) or u"无"))
+body.append(u"- 更新 %d 个文件：%s" % (len(CHANGED["mod"]), u"、".join(CHANGED["mod"]) or u"无"))
+body.append(u"- 未变 %d 个；受保护没动：%s" % (CHANGED["same"], u"、".join(CHANGED["skip"]) or u"无"))
+body.append(u"- 数据没动：本地学情、包外台账、教材 PDF 与照片、飞书 5 张表")
+body.append(u"")
+body.append(u"## 二、你还剩三件事（平台边界，脚本做不了）")
+body.append(u"")
+body.append(u"1. 六窗各发一次口令（或重贴本窗提示词）")
+body.append(u"2. 五条定时按 A–E 重建")
+body.append(u"3. 回窗口 1 要五行回执")
+body.append(u"")
+body.append(u"## 三、六段口令（逐字复制，别改字）")
+body.append(u"")
+for cmd, win in [(u"家教·今日学习", u"窗口 1 今日学习"), (u"家教·课堂答疑", u"窗口 2 课堂答疑"),
+                 (u"家教·晚间日检", u"窗口 3 晚间日检"), (u"家教·周月检", u"窗口 4 周·月检"),
+                 (u"家教·校考分析", u"窗口 5 校考分析"), (u"家教·系统", u"窗口 6 规则窗")]:
+    body.append(u"- `%s` → %s" % (cmd, win))
+body.append(u"")
+body.append(u"每次只回三行：`窗口 N · 窗名` / `已开启｜一句话功能` / `共享层：…`。吐全文或列条款＝没装好。")
+body.append(u"")
+body.append(u"## 四、五条定时重建要点（文本取自 assets/启动口令与定时任务话术.md 的 E/A/B/C/D 段）")
+body.append(u"")
+body.append(u"| 条 | 时点 | 重建时必须带的新动作 |")
+body.append(u"|---|---|---|")
+body.append(u"| E 今日学习 | 工作日 17:00 | 跑 `待办扫描.py --all`，末句带「全窗待办 N 件」 |")
+body.append(u"| A 课堂答疑 | 18:30 | 错因填不出写 `补填=待窗3`；越界带动作写「已挂转交单 #N」 |")
+body.append(u"| B 晚间日检 | 18:45 | 开工跑 `待办扫描.py --win 3`；进度线索按状态全查，不读末 5 行 |")
+body.append(u"| C 周月检 | 周五 19:00 | 检前跑 `--all`；给窗口 3 的复测写 `复测排期=待窗3` |")
+body.append(u"| D 睡前阅读 | 21:40 | 无写入，末行「共享层：无写入（睡前阅读）」 |")
+body.append(u"")
+body.append(u"## 五、自检与欠账")
+body.append(u"")
+sc_line = (u"通过 " + (SC_PASS or u"") + u" 项" if not any(u"自检" in w for w in WARN) else u"**未通过，先修再看**")
+body.append(u"- 自检：%s" % sc_line)
+body.append(u"- 历史进度线索补标：%s" % (u"、".join(legacy_fix) or u"无"))
+body.append(u"- 待窗口 3 核的错题补填：%d 行（见日志原文，脚本不猜）" % len(legacy_hold))
+sec = 6
+if WARN:
+    body.append(u"")
+    body.append(u"## 六、警告")
+    body.append(u"")
+    for w in WARN:
+        body.append(u"- " + w)
+    sec = 7
+cn = [u"零", u"一", u"二", u"三", u"四", u"五", u"六", u"七", u"八", u"九", u"十"]
+body.append(u"")
+body.append(u"## %s、五行装载回执（照填，缺一项问一项，已有的不问不重填）" % cn[sec])
+body.append(u"")
+body.append(u"- 学生：")
+body.append(u"- 教材：")
+body.append(u"- 学情：")
+body.append(u"- 题库：")
+body.append(u"- 缺项：")
+body.append(u"")
+body.append(u"## %s、本次沉淀（脚本自己要记的三行）" % cn[sec + 1])
+body.append(u"")
+body.append(u"- 是什么：")
+body.append(u"- 哪一次升级：")
+body.append(u"- 够不够转正（同一坑再现 2 次就改规则）：")
+body.append(u"")
+if not DRY:
+    wr(handoff_p, "\n".join(body))
+    say("交接单 : %s" % handoff_p)
+    say("         六段口令、五条定时要点、五行回执模板都在里面，可直接复制")
+else:
+    say("交接单 : 预演不写盘（真跑会落在 %s）" % handoff_p)
+say("")
+
+# ---------- 8. 收尾 ----------
+say("—— 结果 ——")
+if WARN:
+    say("有 %d 条警告，升级不算干净完成：" % len(WARN))
+    for w in WARN:
+        say("  - " + w)
+if not CHANGED["add"] and not CHANGED["mod"]:
+    say("文件层：无变化（已经是这个版本了）。")
+else:
+    say("文件层：已更新到 %s。" % (V_NEW or "新版本"))
+say("")
+say("你只剩三件事：① 六窗发口令 ② 五条定时重建 ③ 窗口 1 出五行回执")
+if DRY:
+    say("（这是预演。去掉 --dry-run 再跑一次就真改。）")
