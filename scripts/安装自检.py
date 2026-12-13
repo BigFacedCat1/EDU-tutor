@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R2（2026-12-12）
+VERSION: R5（2026-12-13）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -15,7 +15,10 @@ def arg(name, default):
     return default
 
 ROOT = arg("--root", r"C:\Users\华为\Doubao\chats\2026-12-02\new-chat\big-faced-cat")
-INST = arg("--inst", r"C:\Users\华为\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\edu-tutor")
+_INST_NEW = r"C:\Users\华为\AppData\Local\DoubaoWork\User Data\Default\.doubaowork\agent_mode\workspace\.user_skills\edu-tutor"
+_INST_OLD = r"C:\Users\华为\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\edu-tutor"
+# 默认优先 DoubaoWork 新代，其次旧代；两代都不同步时 ⑪ 会点名不一致
+INST = arg("--inst", _INST_NEW if os.path.exists(_INST_NEW) else _INST_OLD)
 
 def rd(p):
     with io.open(p, "r", encoding="utf-8") as f:
@@ -306,7 +309,34 @@ if u"Z19" not in rd(TEST):
 add(u"⑳", u"语音友好输出（第 38 条）", not miss20,
     u"第 38 条＋六窗 6/6＋播报整理.py＋Z19 齐" if not miss20 else u"缺：" + u"、".join(miss20))
 
-print(u"=== edu-tutor 安装自检 R4 ===")
+
+# ㉑ 一题一号（第 39 条）：四前缀、号形、迁移脚本、模板四列、Z20
+MIG = os.path.join(ROOT, "scripts", u"编号迁移.py")
+mig_txt = rd(MIG) if os.path.exists(MIG) else u""
+TPL = os.path.join(ROOT, "assets", u"台账模板", u"四张表空模板.md")
+tpl_txt = rd(TPL) if os.path.exists(TPL) else u""
+ok39 = (u"39. **一题一号" in s) and (u"HL" in s) and (u"RJ" in s) and (u"ZY" in s) and (u"XK" in s) \
+    and (u"前缀-月日-当日流水" in s) and (u"Z20" in s)
+ok_mig = (u"VERSION" in mig_txt) and (u"RULES" in mig_txt) \
+    and (u"--ledger" in mig_txt) and (u"--apply" in mig_txt)
+ok_tpl = (u"记录编号" in tpl_txt) and (u"页码" in tpl_txt) \
+    and (u"教材锚点" in tpl_txt) and (u"复测日期" in tpl_txt)
+n_id = w6.count(u"错题编号（第 39 条）") if w6 else 0
+miss21 = []
+if not ok39:
+    miss21.append(u"第 39 条缺或四前缀/号形不全")
+if not ok_mig:
+    miss21.append(u"编号迁移.py 缺关键参数")
+if not ok_tpl:
+    miss21.append(u"模板表 2 缺记录编号/页码/教材锚点/复测日期")
+if n_id < 6:
+    miss21.append(u"六窗提示词只 %d/6 处带起号句" % n_id)
+if u"Z20" not in rd(TEST):
+    miss21.append(u"验收缺 Z20")
+add(u"㉑", u"一题一号（第 39 条）", not miss21,
+    u"四前缀 HL/RJ/ZY/XK＋号形＋编号迁移.py＋模板四列＋六窗 6/6＋Z20 齐" if not miss21 else u"缺：" + u"、".join(miss21))
+
+print(u"=== edu-tutor 安装自检 R5 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))

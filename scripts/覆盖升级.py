@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R4"
+VERSION = "R6"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
@@ -67,6 +67,8 @@ RULES = [
     ("R20", "自动回填写入一律标 来源=升级自动读取·〈来源〉｜状态=待核：读到的进表不算已确认，三种时点仍由窗口 3 核一次；已有非空值一律不覆盖（幂等）"),
     ("R21", "脚本不做 OCR：机器上只有版权页照片、没有文字的科目，不猜不填，列进交接单「读不到的 N 科」并给两条补法（窗口读照片报一句／家长说一句）"),
     ("R22", "改规则暗号三段式：本地学情层「改规则暗号」节缺三段式说明的，升级时只追加三条说明，答案行一字不动、绝不写入包内"),
+    ("R23", "错题编号一题一号：第 4.7 步调 编号迁移.py 把老号迁成「前缀-月日-流水」（HL／RJ／ZY／XK），已有合规号不动、幂等，写 _编号迁移表.md 留痕；脚本缺失或失败只记 TODO，不中断升级"),
+    ("R24", "错题库 csv 一律不进覆盖清单：包内永不带 csv，用户台账 csv 由第 4.7 步原地改写，绝不覆盖"),
 ]
 
 # ---------- 参数 ----------
@@ -88,7 +90,7 @@ NO_FETCH = "--no-fetch" in sys.argv
 
 PROTECT = [os.path.join("references", u"本地学情-S卷.md")]
 SKIP_DIRS = {".git", "__pycache__", u"教材", "node_modules", ".idea", ".vscode"}
-SKIP_EXT = {".pyc", ".pdf", ".zip", ".jpg", ".jpeg", ".png", ".heic"}
+SKIP_EXT = {".pyc", ".pdf", ".zip", ".jpg", ".jpeg", ".png", ".heic", ".csv"}
 
 LOG = []          # 过程日志
 CHANGED = {"add": [], "mod": [], "same": 0, "skip": []}
@@ -850,6 +852,35 @@ if os.path.exists(LS):
             say("本地学情   : 已给「改规则暗号」节追加 %d 行三段式说明（答案那行没动）" % len(PAIR_NEW))
 else:
     say("本地学情   : 本机没有 本地学情-S卷.md，跳过")
+say("")
+
+# ---------- 4.7 错题编号：一题一号、四前缀隔离（调 编号迁移.py） ----------
+say("—— 第 4.7 步：错题编号迁成四前缀（HL／RJ／ZY／XK，一题一号）——")
+MIG = os.path.join(INST, "scripts", u"编号迁移.py")
+if not os.path.exists(MIG) and SRC:
+    _m = os.path.join(SRC, "scripts", u"编号迁移.py")
+    if os.path.exists(_m):
+        MIG = _m
+if not LEDGER or not os.path.isdir(LEDGER):
+    say("错题编号   : 没定位到学情台账，跳过（新装情形）")
+elif not os.path.exists(MIG):
+    WARN.append(u"编号迁移.py 不在（包不完整）：老错题编号没迁，四个窗仍会各起各的号")
+    say("错题编号   : 脚本缺失 —— %s" % MIG)
+else:
+    mig_cmd = [sys.executable, MIG, "--ledger", LEDGER] + ([] if DRY else ["--apply"])
+    try:
+        mig = subprocess.run(mig_cmd, capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=180)
+        for ln in ((mig.stdout or "") + (mig.stderr or "")).splitlines():
+            ln = ln.strip()
+            if ln and not ln.startswith("==="):
+                say("错题编号   : " + ln)
+        if mig.returncode != 0:
+            TODO.append(u"错题编号迁移没成功（返回 %d）：可单独跑 python scripts\\编号迁移.py --ledger \"%s\" --apply"
+                        % (mig.returncode, LEDGER))
+    except Exception as e:
+        TODO.append(u"错题编号迁移没跑成（%s）：可单独跑 python scripts\\编号迁移.py --ledger \"%s\" --apply"
+                    % (e, LEDGER))
 say("")
 
 # ---------- 5. 历史欠账 ----------
