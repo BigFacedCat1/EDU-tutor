@@ -42,10 +42,10 @@ try:
 except Exception:
     pass
 
-VERSION = "R7"
+VERSION = "R8"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
-    ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们复制到快照目录 _升级前csv/，改坏了能从快照拿回；快照原本只备份文本，不含 csv"),
+    ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
 ("R00", "跨代升级（R2.5 那种没有 scripts/ 的旧结构）：点开头的文件（.gitignore 等）不算孤儿；本地学情-S卷.md 不在时按「台账有无学习记录」区分——有记录才算丢件、给警告，没记录按首次装记待补，不误报升级失败"),
 ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
     ("R02", "动手前先快照：本地学情-S卷.md 存在则必备份，包外台账文本全备份；本地学情不在只警告并继续（新装情形）"),
@@ -436,16 +436,17 @@ def _ledger_has_history():
     """台账里已有错题记录＝这台机是用过的老用户，不是首次装。"""
     if not (LEDGER and os.path.isdir(LEDGER)):
         return False
-    for fn in os.listdir(LEDGER):
-        fp = os.path.join(LEDGER, fn)
-        if not (os.path.isfile(fp) and fn.lower().endswith(".csv")):
-            continue
-        try:
-            t = open(fp, "r", encoding="utf-8", errors="ignore").read()
-        except Exception:
-            continue
-        if len([x for x in t.splitlines() if x.strip()]) >= 2:
-            return True
+    for dp, dns, fns in os.walk(LEDGER):
+        dns[:] = [d for d in dns if not d.startswith("_升级快照") and d != u"教材"]
+        for fn in fns:
+            if not fn.lower().endswith(".csv"):
+                continue
+            try:
+                t = open(os.path.join(dp, fn), "r", encoding="utf-8", errors="ignore").read()
+            except Exception:
+                continue
+            if len([x for x in t.splitlines() if x.strip()]) >= 2:
+                return True
     return False
 
 
@@ -952,14 +953,22 @@ elif not os.path.exists(MIG):
 else:
     # csv 会被就地改编号，改前必须先落一份（快照只备份文本）
     try:
-        _csvs = [fn for fn in sorted(os.listdir(LEDGER))
-                 if fn.lower().endswith(".csv") and os.path.isfile(os.path.join(LEDGER, fn))]
+        _csvs = []
+        for _dp, _dn, _fn in os.walk(LEDGER):
+            _dn[:] = [d for d in _dn if not d.startswith("_升级快照") and d != u"教材"]
+            for _f in _fn:
+                if _f.lower().endswith(".csv"):
+                    _csvs.append(os.path.relpath(os.path.join(_dp, _f), LEDGER))
+        _csvs.sort()
         if _csvs and snap_root:
             _bk = os.path.join(snap_root, u"_升级前csv")
-            os.makedirs(_bk, exist_ok=True)
-            for fn in _csvs:
-                shutil.copy2(os.path.join(LEDGER, fn), os.path.join(_bk, fn))
+            for _rel in _csvs:
+                _dst = os.path.join(_bk, _rel)
+                os.makedirs(os.path.dirname(_dst) or _bk, exist_ok=True)
+                shutil.copy2(os.path.join(LEDGER, _rel), _dst)
             say("错题编号   : 改号前先备份 %d 个 csv → %s" % (len(_csvs), _bk))
+            for _rel in _csvs[:6]:
+                say("             · " + _rel)
     except Exception as e:
         say("错题编号   : csv 备份失败（%s），仍继续" % e)
     mig_cmd = [sys.executable, MIG, "--ledger", LEDGER] + ([] if DRY else ["--apply"])
