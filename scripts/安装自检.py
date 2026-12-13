@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R7（2026-12-13）
+VERSION: R8（2026-12-13）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -133,7 +133,7 @@ def md5(p):
 if os.path.exists(INST):
     diff = []
     for f in files:
-        a = os.path.join(ROOT, f.replace("/", "\\")); b = os.path.join(INST, f.replace("/", "\\"))
+        a = os.path.join(ROOT, *f.split("/")); b = os.path.join(INST, *f.split("/"))
         if not (os.path.exists(a) and os.path.exists(b)) or md5(a) != md5(b): diff.append(f)
     add(u"⑪", u"仓库↔已安装 哈希", not diff, u"10 文件一致" if not diff else u"不一致 " + str(len(diff)) + u" 个")
 else:
@@ -242,7 +242,7 @@ up_ok = (os.path.exists(up) and ("VERSION" in up_txt) and ("RULES" in up_txt)
          and ("--repo" in up_txt) and ("DEFAULT_REPO" in up_txt)
          and os.path.exists(EN) and bat_txt and ("upgrade.py" in bat_txt))
 add(u"⑱", u"覆盖升级器", up_ok,
-    u"在，含 VERSION／规则清单／预演／回滚／学情保护／仓库直取／双击入口" if up_ok
+    u"在，含 VERSION／规则清单／预演／回滚／学情保护／仓库直取／bat＋sh 入口" if up_ok
     else u"缺 覆盖升级.py 关键参数，或缺 scripts/upgrade.py、一键升级.bat")
 
 s26 = s[s.index(u"26. **改规则走暗号"):] if u"26. **改规则走暗号" in s else u""

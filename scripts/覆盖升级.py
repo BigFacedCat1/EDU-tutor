@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R2（2026-12-13）
+VERSION: R7（R2.6.18，2026-12-13）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,10 +42,11 @@ try:
 except Exception:
     pass
 
-VERSION = "R6"
+VERSION = "R7"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
-    ("R00", "跨代升级（R2.5 那种没有 scripts/ 的旧结构）：点开头的文件（.gitignore 等）不算孤儿；本地学情-S卷.md 不在时按「台账有无学习记录」区分——有记录才算丢件、给警告，没记录按首次装记待补，不误报升级失败"),
+    ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们复制到快照目录 _升级前csv/，改坏了能从快照拿回；快照原本只备份文本，不含 csv"),
+("R00", "跨代升级（R2.5 那种没有 scripts/ 的旧结构）：点开头的文件（.gitignore 等）不算孤儿；本地学情-S卷.md 不在时按「台账有无学习记录」区分——有记录才算丢件、给警告，没记录按首次装记待补，不误报升级失败"),
 ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
     ("R02", "动手前先快照：本地学情-S卷.md 存在则必备份，包外台账文本全备份；本地学情不在只警告并继续（新装情形）"),
     ("R03", "覆盖排除清单：references/本地学情-S卷.md、.git、__pycache__、*.pyc、教材 PDF 与照片目录"),
@@ -59,7 +60,7 @@ RULES = [
     ("R11", "同一命令重复执行结果一致：已升级过再跑，只报「无文件变化」并复跑自检"),
     ("R12", "脚本不碰飞书表、不建定时、不代替人开会话——这三件属于平台边界，写进待办而不是假装做完"),
     ("R13", "不给 --inst 就自动定位已装目录：先看脚本自己是不是就在技能包里，再扫 Doubao／DoubaoWork 两代默认路径；只认唯一命中，多个命中就列出来让人选，绝不猜"),
-    ("R14", "不给 --ledger 就自动往上找台账：从已装目录起向上三级，认「学情台账」目录或含 _共享层变更日志.md 的目录；找不到就跳过并提示，不自己造"),
+    ("R14", "不给 --ledger 就自动找台账，三路递进：① 已装目录向上五级、每级连兄弟目录一起看 ② 家目录三层内找「学情台账」③ 当前目录向上三级；只认「学情台账」目录或含 _共享层变更日志.md 的目录；唯一命中才用，多个就列出来让人指定，绝不猜、不自己造"),
     ("R15", "不给 --src 就自动从仓库取最新版：默认官方仓库，有 git 用 clone（顺带取 commit 短号写进交接单），没 git 或 clone 失败就用 zip 下载解压；每条通道最多重试 3 次"),
     ("R16", "已装目录本身是 git 仓库时，明确警告：直接 git pull 会绕过快照与学情保护，git clean 会把未跟踪的 本地学情-S卷.md 删掉，一律用本脚本"),
     ("R17", "R2.5 及更早只有规则、没有载体：升级时必补 _写入锁.md／_个人信息核对戳.md／_数据授权与留痕.md 三张纸，否则第 31／33／34 条空转；缺模板只警告不造假"),
@@ -353,22 +354,76 @@ say("")
 # ========== 第 0.6 步：定台账（R14） ==========
 LED_NOTE = ""
 if not LEDGER:
-    probes = []
-    p = os.path.abspath(INST).rstrip("\\/")
-    for _ in range(3):
-        p = os.path.dirname(p)
-        if p and p not in probes:
-            probes.append(p)
     hits = []
-    for r in probes:
+
+    def _probe_here(r):
         q = os.path.join(r, u"学情台账")
         if os.path.isdir(q):
             hits.append(q)
-        elif os.path.exists(os.path.join(r, u"_共享层变更日志.md")):
+            return True
+        if os.path.exists(os.path.join(r, u"_共享层变更日志.md")):
             hits.append(r)
+            return True
+        return False
+
+    # ① 已装目录向上五级，每级连兄弟目录一起看（台账常和技能目录不在一棵树上）
+    p = os.path.abspath(INST).rstrip("\\/")
+    seen = set()
+    for _ in range(5):
+        p = os.path.dirname(p) or p
+        if not p or p in seen:
+            break
+        seen.add(p)
+        if _probe_here(p):
+            break
+        try:
+            for sd in sorted(os.listdir(p))[:200]:
+                sp = os.path.join(p, sd)
+                if os.path.isdir(sp) and _probe_here(sp):
+                    break
+        except Exception:
+            pass
+
+    # ② 家目录三层内找「学情台账」（云主机／换设备常见）
+    if not hits:
+        skip_dir = {"AppData", "node_modules", ".git", ".cache", "Library", "$Recycle.Bin",
+                    u"教材", "venv", ".venv", "__pycache__"}
+        stack = [(os.path.expanduser("~"), 0)]
+        while stack:
+            cur, d = stack.pop()
+            if d > 3:
+                continue
+            try:
+                subs = os.listdir(cur)
+            except Exception:
+                continue
+            for sd in subs:
+                sp = os.path.join(cur, sd)
+                if not os.path.isdir(sp):
+                    continue
+                if sd == u"学情台账":
+                    hits.append(sp)
+                elif not sd.startswith(".") and sd not in skip_dir:
+                    stack.append((sp, d + 1))
+
+    # ③ 当前目录向上三级
+    if not hits:
+        p = os.path.abspath(os.getcwd()).rstrip("\\/")
+        for _ in range(3):
+            p = os.path.dirname(p) or p
+            if not p:
+                break
+            if _probe_here(p):
+                break
+
+    hits = list(dict.fromkeys(hits))
     if len(hits) == 1:
         LEDGER = hits[0]
         LED_NOTE = u"自动"
+    elif len(hits) > 1:
+        say("[问] 找到 %d 个 学情台账，请用 --ledger 指定其中一个：" % len(hits))
+        for h in hits[:6]:
+            say("   · " + h)
 say("")
 
 # ========== 第 1 步：预检 ==========
@@ -895,6 +950,18 @@ elif not os.path.exists(MIG):
     WARN.append(u"编号迁移.py 不在（包不完整）：老错题编号没迁，四个窗仍会各起各的号")
     say("错题编号   : 脚本缺失 —— %s" % MIG)
 else:
+    # csv 会被就地改编号，改前必须先落一份（快照只备份文本）
+    try:
+        _csvs = [fn for fn in sorted(os.listdir(LEDGER))
+                 if fn.lower().endswith(".csv") and os.path.isfile(os.path.join(LEDGER, fn))]
+        if _csvs and snap_root:
+            _bk = os.path.join(snap_root, u"_升级前csv")
+            os.makedirs(_bk, exist_ok=True)
+            for fn in _csvs:
+                shutil.copy2(os.path.join(LEDGER, fn), os.path.join(_bk, fn))
+            say("错题编号   : 改号前先备份 %d 个 csv → %s" % (len(_csvs), _bk))
+    except Exception as e:
+        say("错题编号   : csv 备份失败（%s），仍继续" % e)
     mig_cmd = [sys.executable, MIG, "--ledger", LEDGER] + ([] if DRY else ["--apply"])
     try:
         mig = subprocess.run(mig_cmd, capture_output=True, text=True,
