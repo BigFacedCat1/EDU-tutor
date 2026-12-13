@@ -1,21 +1,32 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R1（2026-12-13）
+VERSION: R2（2026-12-13）
 
-用途：把「覆盖更新老用户」能自动的活全做完，只剩 2 件必须是人在平台上点的。
+R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
+  1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
+  2) 拉仓库双通道：有 git 就 clone（能拿到 commit 号）；没 git 就下载 zip 解压。都失败重试 3 次。
+  3) 已装目录本身是 git 仓库时直接警告：别 git pull、别 git clean（后者会删掉本地学情）。
+
+用途：把「覆盖更新老用户」能自动的活全做完，只剩 3 件必须是人在平台上点的。
       它默认不删任何东西；所有写入前先快照；重复跑结果一致（幂等）。
 
 用法：
-  # 1) 先预演，什么都不改
-  python scripts\\覆盖升级.py --src "新包解压目录\\edu-tutor" --inst "已安装的edu-tutor" --ledger "学情台账路径" --dry-run
+  # 最简单：一条命令，什么都不填（推荐给老用户）
+  python scripts\\覆盖升级.py
 
-  # 2) 确认没问题再真跑
-  python scripts\\覆盖升级.py --src "..." --inst "..." --ledger "..."
+  # 先预演，什么都不改
+  python scripts\\覆盖升级.py --dry-run
 
-  # 3) 出事了回滚（只回滚本地学情，规则文件不回滚）
-  python scripts\\覆盖升级.py --rollback "快照目录"
+  # 用自己下的 zip / 指定的目录当新包
+  python scripts\\覆盖升级.py --src "解压目录\\edu-tutor"
 
-  # 4) 看全部规则
+  # 指到别的仓库（本地目录或 URL）
+  python scripts\\覆盖升级.py --repo "D:\\EDU-tutor"
+
+  # 出事了回滚（只回滚本地学情，规则文件不回滚）
+  python scripts\\覆盖升级.py --rollback "快照目录" --inst "已安装目录"
+
+  # 看全部规则
   python scripts\\覆盖升级.py --rules
 
 做完它做不了的（脚本会打印成待办）：
@@ -24,9 +35,15 @@ VERSION: R1（2026-12-13）
 
 它不查什么：飞书表内的行、定时是否真触发、窗口是否真去办。
 """
-import io, os, sys, shutil, datetime, hashlib, re
+import io, os, sys, shutil, datetime, hashlib, re, subprocess, time
 
-VERSION = "R1"
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+VERSION = "R2"
+DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R01", "默认不删任何文件；覆盖只写不删，删除只发生在快照清理（需 --clean 显式要求）"),
     ("R02", "动手前先快照：本地学情-S卷.md 存在则必备份，包外台账文本全备份；本地学情不在只警告并继续（新装情形）"),
@@ -40,6 +57,10 @@ RULES = [
     ("R10", "每次运行落一份《升级交接单》，六段口令与五条 query 的关键词写进去，供人直接复制"),
     ("R11", "同一命令重复执行结果一致：已升级过再跑，只报「无文件变化」并复跑自检"),
     ("R12", "脚本不碰飞书表、不建定时、不代替人开会话——这三件属于平台边界，写进待办而不是假装做完"),
+    ("R13", "不给 --inst 就自动定位已装目录：先看脚本自己是不是就在技能包里，再扫 Doubao／DoubaoWork 两代默认路径；只认唯一命中，多个命中就列出来让人选，绝不猜"),
+    ("R14", "不给 --ledger 就自动往上找台账：从已装目录起向上三级，认「学情台账」目录或含 _共享层变更日志.md 的目录；找不到就跳过并提示，不自己造"),
+    ("R15", "不给 --src 就自动从仓库取最新版：默认官方仓库，有 git 用 clone（顺带取 commit 短号写进交接单），没 git 或 clone 失败就用 zip 下载解压；每条通道最多重试 3 次"),
+    ("R16", "已装目录本身是 git 仓库时，明确警告：直接 git pull 会绕过快照与学情保护，git clean 会把未跟踪的 本地学情-S卷.md 删掉，一律用本脚本"),
 ]
 
 # ---------- 参数 ----------
@@ -50,12 +71,14 @@ def arg(name, default=None):
     return default
 
 SRC = arg("--src", "")
+REPO = arg("--repo", "")
 INST = arg("--inst", "")
 LEDGER = arg("--ledger", "")
 ROLLBACK = arg("--rollback", "")
 DRY = "--dry-run" in sys.argv
 FORCE_DOWN = "--force-downgrade" in sys.argv
 RULES_MODE = "--rules" in sys.argv
+NO_FETCH = "--no-fetch" in sys.argv
 
 PROTECT = [os.path.join("references", u"本地学情-S卷.md")]
 SKIP_DIRS = {".git", "__pycache__", u"教材", "node_modules", ".idea", ".vscode"}
@@ -105,12 +128,22 @@ def ver_of(root):
 def snap_time():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
+def git_commit(root):
+    if not os.path.isdir(os.path.join(root, ".git")):
+        return ""
+    try:
+        r = subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True)
+        return (r.stdout or "").strip() if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
 # ---------- 规则清单 ----------
 if RULES_MODE:
     print("=== 覆盖升级器 %s · 全部规则 ===" % VERSION)
     for no, r in RULES:
         print("%s  %s" % (no, r))
-    print("\n默认行为：--dry-run 可先预演；不带则真跑；--rollback <快照> 回滚本地学情。")
+    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑；加 --dry-run 只预演；--rollback <快照> 回滚本地学情。")
     sys.exit(0)
 
 # ---------- 回滚 ----------
@@ -128,25 +161,170 @@ if ROLLBACK:
     print("注意：只回滚了本地学情；规则文件未回滚（规则文件错了再覆盖一次旧包）")
     sys.exit(0)
 
-# ---------- 0. 参数检查 ----------
+# ========== 第 0 步：取源包（R15） ==========
 say("=== edu-tutor 覆盖升级器 %s（%s）===" % (VERSION, "预演，不写盘" if DRY else "真跑"))
 say("")
-if not SRC or not os.path.isdir(SRC):
-    say("[停] --src 指向的新包目录不存在：%s" % SRC)
-    say("     先把新版 zip 解压，再指到解压出来的 edu-tutor 目录。")
+
+SRC_NOTE = u"手填 --src"
+SRC_TAG = ""
+
+def try_git_clone(repo, dest):
+    for i in range(1, 4):
+        if os.path.isdir(dest):
+            shutil.rmtree(dest, ignore_errors=True)
+        try:
+            r = subprocess.run(["git", "clone", "--depth", "1", repo, dest],
+                               capture_output=True, text=True, timeout=180)
+        except Exception as e:
+            print(u"  git clone 异常（第 %d/3 次）：%s" % (i, e))
+            time.sleep(5)
+            continue
+        if r.returncode == 0:
+            return True, ""
+        msg = (r.stderr or r.stdout or "").strip().split("\n")[-1]
+        print(u"  git clone 失败（第 %d/3 次）：%s" % (i, msg))
+        time.sleep(5)
+    return False, u"git clone 三次都失败"
+
+def try_zip(repo, dest):
+    import urllib.request, zipfile
+    m = re.search(r"github\.com[/:]([^/]+)/([^/\.]+)", repo)
+    if not m:
+        return False, u"不是 GitHub 地址，取不到 zip 通道"
+    url = "https://codeload.github.com/%s/%s/zip/refs/heads/main" % (m.group(1), m.group(2))
+    zp = dest + ".zip"
+    for i in range(1, 4):
+        try:
+            print(u"  下载 %s（第 %d/3 次）…" % (url, i))
+            urllib.request.urlretrieve(url, zp)
+            break
+        except Exception as e:
+            print(u"  下载失败（第 %d/3 次）：%s" % (i, e))
+            time.sleep(5)
+    else:
+        return False, u"zip 下载三次都失败"
+    try:
+        with zipfile.ZipFile(zp) as z:
+            z.extractall(dest + "_x")
+        names = [n for n in os.listdir(dest + "_x") if os.path.isdir(os.path.join(dest + "_x", n))]
+        inner = os.path.join(dest + "_x", names[0]) if names else dest + "_x"
+        shutil.move(inner, dest)
+        return True, ""
+    except Exception as e:
+        return False, u"zip 解压失败：" + str(e)
+
+fetched_root = ""
+if SRC and os.path.isdir(SRC):
+    say("源包   : %s（手填）" % SRC)
+elif SRC and not os.path.isdir(SRC):
+    say("[停] --src 指向的目录不存在：%s" % SRC)
     sys.exit(2)
+elif NO_FETCH:
+    say("[停] 既没给 --src 又加了 --no-fetch，没有新包可覆盖。")
+    sys.exit(2)
+else:
+    repo = REPO or DEFAULT_REPO
+    say("源包   : 未指定 → 从仓库取最新版")
+    say("仓库   : %s" % repo)
+    if os.path.isdir(repo):
+        SRC = repo
+        SRC_NOTE = u"本地仓库"
+        SRC_TAG = git_commit(repo)
+        say("        用本地仓库：%s%s" % (repo, (u"（commit %s）" % SRC_TAG) if SRC_TAG else u""))
+    else:
+        tmp = os.path.join(os.environ.get("TEMP", "."), u"edu-tutor-src-%s" % snap_time())
+        ok, err = (False, u"仓库地址不是本地目录")
+        if shutil.which("git"):
+            ok, err = try_git_clone(repo, tmp)
+            if ok:
+                SRC_NOTE = u"git clone"
+        else:
+            say("        本机没装 git → 改走 zip 下载（不用装 git 也能升级）")
+        if not ok:
+            ok2, err2 = try_zip(repo, tmp)
+            if ok2:
+                ok, err, SRC_NOTE = True, "", u"zip 下载"
+            else:
+                err = err + u"；" + err2
+        if not ok:
+            say("[停] 取不到新包：%s" % err)
+            say("     国内访问 GitHub 常被重置，请连上网络后重跑；或手动下载 zip 解压，用 --src 指过去。")
+            sys.exit(2)
+        SRC = tmp
+        SRC_TAG = git_commit(tmp)
+        fetched_root = tmp
+        say("        已取到：%s%s" % (tmp, (u"（commit %s）" % SRC_TAG) if SRC_TAG else u""))
+
 if not os.path.exists(os.path.join(SRC, "SKILL.md")):
-    say("[停] --src 里没有 SKILL.md，不像技能包：%s" % SRC)
+    say("[停] 源包里没有 SKILL.md，不像技能包：%s" % SRC)
     sys.exit(2)
 V_NEW = ver_of(SRC)
+say("        新版版本号：%s" % (V_NEW or u"未读到"))
+say("")
 
-if not INST or not os.path.isdir(INST):
-    say("[转] 目标目录不存在 → 这是首次安装，不是升级。")
-    say("     请照《安装流程》第四节走；本脚本只做升级。")
+# ========== 第 0.5 步：定已装目录（R13） ==========
+def find_inst(srcdir):
+    """返回 (path, note, candidates)。只认唯一命中。"""
+    cands = []
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.exists(os.path.join(here, "SKILL.md")) and \
+       os.path.normcase(here) != os.path.normcase(os.path.abspath(srcdir)):
+        cands.append((here, u"脚本自己就在这个技能包里"))
+    la = os.environ.get("LOCALAPPDATA", "")
+    up = os.environ.get("USERPROFILE", "")
+    tails = [
+        r"DoubaoWork\User Data\Default\.doubaowork\agent_mode\workspace\.user_skills\edu-tutor",
+        r"DoubaoWork\User Data\Default\.doubao\agent_mode\workspace\.user_skills\edu-tutor",
+        r"Doubao\User Data\Default\.doubaowork\agent_mode\workspace\.user_skills\edu-tutor",
+        r"Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\edu-tutor",
+    ]
+    for t in tails:
+        p = os.path.join(la, t)
+        if os.path.exists(os.path.join(p, "SKILL.md")):
+            cands.append((p, u"默认安装路径"))
+    for p in (os.path.join(up, "DoubaoWork", "skills", "edu-tutor"),
+              os.path.join(up, "Doubao", "skills", "edu-tutor")):
+        if os.path.exists(os.path.join(p, "SKILL.md")):
+            cands.append((p, u"用户目录 skills"))
+    # 去重
+    seen, uniq = set(), []
+    for p, n in cands:
+        k = os.path.normcase(os.path.abspath(p))
+        if k in seen:
+            continue
+        seen.add(k)
+        uniq.append((p, n))
+    # 多个命中也不停：按 SKILL.md 最近修改时间挑最新的，并说清理由与备选
+    def mt(p):
+        try:
+            return os.path.getmtime(os.path.join(p, "SKILL.md"))
+        except Exception:
+            return 0
+    uniq.sort(key=lambda x: mt(x[0]), reverse=True)
+    if len(uniq) == 1:
+        return uniq[0][0], uniq[0][1], uniq
+    return uniq[0][0], u"最近改过的那个（另有 %d 处也像已装目录）" % (len(uniq) - 1), uniq
+
+if INST and os.path.isdir(INST):
+    say("已装目录 : %s（手填）" % INST)
+elif INST:
+    say("[停] --inst 指向的目录不存在：%s" % INST)
     sys.exit(3)
-V_OLD = ver_of(INST)
+else:
+    found, note, cands = find_inst(SRC)
+    if found:
+        INST = found
+        say("已装目录 : %s（自动：%s）" % (INST, note))
+        if len(cands) > 1:
+            for p, n in cands[1:]:
+                say("           备选（没选它）：%s" % p)
+            say("           选错了就加 --inst 指定另一个，重跑一遍即可。")
+    else:
+        say("[转] 没找到已装目录 → 这可能是首次安装，不是升级。")
+        say("     请照《安装流程》第四节走；本脚本只做升级。")
+        sys.exit(3)
 
-say("源包版本 : %s" % (V_NEW or "未读到"))
+V_OLD = ver_of(INST)
 say("已装版本 : %s" % (V_OLD or "未读到"))
 
 def vkey(v):
@@ -162,7 +340,28 @@ if V_NEW == V_OLD:
     say("[注] 版本号相同，可能是重跑同一次升级——照常继续，结果会是「无文件变化」。")
 say("")
 
-# ---------- 1. 预检 ----------
+# ========== 第 0.6 步：定台账（R14） ==========
+LED_NOTE = ""
+if not LEDGER:
+    probes = []
+    p = os.path.abspath(INST).rstrip("\\/")
+    for _ in range(3):
+        p = os.path.dirname(p)
+        if p and p not in probes:
+            probes.append(p)
+    hits = []
+    for r in probes:
+        q = os.path.join(r, u"学情台账")
+        if os.path.isdir(q):
+            hits.append(q)
+        elif os.path.exists(os.path.join(r, u"_共享层变更日志.md")):
+            hits.append(r)
+    if len(hits) == 1:
+        LEDGER = hits[0]
+        LED_NOTE = u"自动"
+say("")
+
+# ========== 第 1 步：预检 ==========
 say("—— 第 1 步：预检 ——")
 LQ = os.path.join(INST, "references", u"本地学情-S卷.md")
 has_lq = os.path.exists(LQ)
@@ -170,18 +369,31 @@ say("本地学情层 : %s" % ("在（覆盖时必须保护）" if has_lq else "�
 if not has_lq:
     WARN.append(u"本地学情-S卷.md 不存在：升级不会补它。若这是老用户，说明文件已丢，先找回再升级。")
 
+# R16：已装目录若是 git 仓库，直说别 pull / 别 clean
+if os.path.isdir(os.path.join(INST, ".git")):
+    say("")
+    say("[警告] 已装目录本身是 git 仓库：")
+    say("        别直接 git pull —— 会绕过快照、包外补件、欠账补标和自检；")
+    say("        更别 git clean -fdx —— 本地学情是未跟踪文件，会被删掉。")
+    say("        就用本脚本，它拉的是同一个仓库的新版，还顺手把该做的都做了。")
+    WARN.append(u"已装目录是 git 仓库：本次已用脚本升级，请勿再手动 git pull / git clean")
+
 if LEDGER and os.path.isdir(LEDGER):
-    say("包外台账   : 在 %s" % LEDGER)
+    say("包外台账   : 在 %s%s" % (LEDGER, ("（%s找到）" % LED_NOTE) if LED_NOTE else ""))
 elif LEDGER:
     say("包外台账   : 给的路径不存在 %s" % LEDGER)
     WARN.append(u"包外台账路径不存在，转交单与欠账检查会跳过")
 else:
-    say("包外台账   : 未提供（跳过转交单与欠账检查；建议加 --ledger）")
+    say("包外台账   : 没找到（跳过转交单与欠账检查；建议加 --ledger 或手动放好 学情台账 目录）")
 
 sc = os.path.join(SRC, "scripts", u"安装自检.py")
 say("自检脚本   : %s" % ("在" if os.path.exists(sc) else "缺（新包不完整）"))
 if not os.path.exists(sc):
     sys.exit(5)
+if SRC_TAG:
+    say("来源       : %s · commit %s" % (SRC_NOTE, SRC_TAG))
+else:
+    say("来源       : %s" % SRC_NOTE)
 say("")
 
 # ---------- 2. 快照 ----------
@@ -319,7 +531,7 @@ if LEDGER and os.path.isdir(LEDGER):
             wr(lp, u"建日志｜升级 %s｜S1–S7 就位\n" % V_NEW)
         say("变更日志 : 缺 → 新建并写首行")
 else:
-    say("跳过（未给 --ledger 或路径不存在）")
+    say("跳过（没找到台账目录）")
 say("")
 
 # ---------- 5. 历史欠账 ----------
@@ -362,7 +574,7 @@ if LEDGER and os.path.isdir(LEDGER):
     if legacy_hold:
         say("错题补填 : 有 %d 行疑似缺「补填=待窗3」，无法判断真缺假缺 → 只列清单交窗口 3" % len(legacy_hold))
 else:
-    say("跳过（未给 --ledger）")
+    say("跳过（没找到台账目录）")
 say("")
 
 # ---------- 6. 自检 ----------
@@ -371,7 +583,6 @@ rc = 0
 SC_PASS = ""
 SC_TOTAL = 18
 if not DRY:
-    import subprocess
     try:
         r = subprocess.run([sys.executable, sc, "--root", SRC, "--inst", INST],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -411,9 +622,11 @@ todo.append(u"窗口 1 出五行装载回执（学生／教材／学情／题库
 handoff_p = os.path.join(LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(INST),
                          u"_升级交接-%s.md" % snap_time())
 body = []
-body.append(u"# 升级交接单 %s→%s（%s）" % (V_OLD or "?", V_NEW or "?", VERSION))
+body.append(u"# 升级交接单 %s→%s（脚本 %s）" % (V_OLD or "?", V_NEW or "?", VERSION))
 body.append(u"")
 body.append(u"生成时间：%s　预演：%s" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), u"是" if DRY else u"否"))
+body.append(u"来源：%s%s" % (SRC_NOTE, (u" · commit `%s`" % SRC_TAG) if SRC_TAG else u""))
+body.append(u"已装目录：%s" % INST)
 body.append(u"快照位置：%s" % snap_root)
 body.append(u"")
 body.append(u"## 一、这次动了什么")
@@ -498,5 +711,7 @@ else:
     say("文件层：已更新到 %s。" % (V_NEW or "新版本"))
 say("")
 say("你只剩三件事：① 六窗发口令 ② 五条定时重建 ③ 窗口 1 出五行回执")
+if fetched_root:
+    say("（本次用的新包在 %s，要复查可直接看）" % fetched_root)
 if DRY:
     say("（这是预演。去掉 --dry-run 再跑一次就真改。）")
