@@ -505,7 +505,18 @@ if u"44." not in skill_t:
 add(u"㉙", u"图片覆盖＋回执三板块（R2.6.30）", not miss29,
     u"品牌图自动覆盖、回执模板与三板块口径在" if not miss29 else u"缺：" + u"；".join(miss29))
 
-print(u"=== edu-tutor 安装自检 R13 ===")
+# ㉚ 命名请求统一应答（R2.6.33）
+miss30 = []
+hs_t = rd(os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md"))
+for k_ in (u"命名请求统一应答", u"会话标题我改不了", u"家教·今日学习"):
+    if k_ not in hs_t:
+        miss30.append(u"话术缺「%s」" % k_)
+if u"45." not in skill_t:
+    miss30.append(u"SKILL 缺第 45 条命名口径")
+add(u"㉚", u"命名请求统一应答（R2.6.33）", not miss30,
+    u"六窗两句模板在、引导开窗口令" if not miss30 else u"缺：" + u"；".join(miss30))
+
+print(u"=== edu-tutor 安装自检 R14 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
