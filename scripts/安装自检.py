@@ -466,21 +466,25 @@ if u"裸 AI" not in inst_t:
 add(u"㉗", u"防装错澄清（R2.6.25）", not miss27,
     u"README 与指令都写明不是 Web 应用" if not miss27 else u"缺：" + u"；".join(miss27))
 
-# ㉘ 首次欢迎强制（R2.6.26：欢迎语与横幅绑定、第一屏必发）
+# ㉘ 首次欢迎强制（R2.6.26 加，R2.6.28 补顺序与禁令）
 miss28 = []
 talk_t = rd(os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md"))
 if u"大脸猫-欢迎横幅" not in talk_t:
     miss28.append(u"话术第〇节未引用欢迎横幅")
 if u"新用户安装欢迎语" not in talk_t:
     miss28.append(u"话术缺欢迎语段")
+if u"图片在上" not in talk_t:
+    miss28.append(u"话术缺「图在上文在下」顺序")
+if u"不许带任何版本号" not in talk_t:
+    miss28.append(u"话术缺图片禁版本号口径")
 skill_t = rd(os.path.join(ROOT, "SKILL.md"))
 if u"43." not in skill_t or u"强制第一屏" not in skill_t:
     miss28.append(u"SKILL 缺第 43 条欢迎口径")
 banner = os.path.join(ROOT, "assets", "brand", u"大脸猫-欢迎横幅.jpg")
 if not os.path.exists(banner):
     miss28.append(u"欢迎横幅文件不在")
-add(u"㉘", u"首次欢迎强制（R2.6.26）", not miss28,
-    u"欢迎语与横幅绑定、第 43 条在、图片文件在" if not miss28 else u"缺：" + u"；".join(miss28))
+add(u"㉘", u"首次欢迎强制（R2.6.28）", not miss28,
+    u"欢迎语与横幅绑定、顺序图在上、禁版本号、图片在" if not miss28 else u"缺：" + u"；".join(miss28))
 
 print(u"=== edu-tutor 安装自检 R12 ===")
 p = f = k = 0
