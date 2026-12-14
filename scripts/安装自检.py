@@ -516,7 +516,17 @@ if u"45." not in skill_t:
 add(u"㉚", u"命名请求统一应答（R2.6.33）", not miss30,
     u"六窗两句模板在、引导开窗口令" if not miss30 else u"缺：" + u"；".join(miss30))
 
-print(u"=== edu-tutor 安装自检 R14 ===")
+# ㉛ 完整触发句（R2.6.34：裸口令不触发，必须带技能名）
+miss31 = []
+for k_ in (u"用 edu-tutor，家教·今日学习", u"裸发", u"R2.6.34"):
+    if k_ not in hs_t:
+        miss31.append(u"话术缺「%s」" % k_)
+if u"R2.6.34" not in skill_t:
+    miss31.append(u"SKILL 第35条未更新带前缀口径")
+add(u"㉛", u"完整触发句带技能名（R2.6.34）", not miss31,
+    u"六句均带「用 edu-tutor，」前缀" if not miss31 else u"缺：" + u"；".join(miss31))
+
+print(u"=== edu-tutor 安装自检 R15 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
