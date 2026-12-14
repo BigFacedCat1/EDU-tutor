@@ -526,7 +526,15 @@ if u"R2.6.34" not in skill_t:
 add(u"㉛", u"完整触发句带技能名（R2.6.34）", not miss31,
     u"六句均带「用 edu-tutor，」前缀" if not miss31 else u"缺：" + u"；".join(miss31))
 
-print(u"=== edu-tutor 安装自检 R15 ===")
+# ㉜ 假期不建独立窗（R2.6.35：D 卷是口令激活模式）
+miss32 = []
+for k_ in (u"不许为假期计划", u"R2.6.35", u"开启寒暑假计划"):
+    if k_ not in skill_t:
+        miss32.append(u"SKILL 缺「%s」" % k_)
+add(u"㉜", u"假期不建独立窗（R2.6.35）", not miss32,
+    u"D 卷口令激活、误建窗作废" if not miss32 else u"缺：" + u"；".join(miss32))
+
+print(u"=== edu-tutor 安装自检 R16 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
