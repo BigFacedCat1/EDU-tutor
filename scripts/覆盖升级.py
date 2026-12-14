@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R10"
+VERSION = "R11"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -74,6 +74,7 @@ RULES = [
     ("R26", "家长规则补充层只读不动：包外 学情台账/家长规则补充.md 存在时只读（报条数与基准版本，写进交接单「一·五」段），绝不删、绝不改、绝不合并进包内文件；与本次 CHANGED_RULES 重合的条号点名提示「已挂起、默认按新版跑」"),
     ("R27", "改动条号清单 CHANGED_RULES 由发版人手工维护：每次发版把本次改过的 SKILL 条号写进去，升级器靠它判断与补充层是否冲突；漏写只会少提示，不会误删文件"),
     ("R28", "覆盖完自动跑一次定时体检：调 scripts/定时体检.py 读新包 assets/定时任务特征句.md 与包外 学情台账/_定时任务戳.md，判五条定时是新的还是老的，把要重建的条数与逐条缺句写进交接单「二·五」段；脚本改不了定时（定时绑在客户端调度上），只判、只出单，不许假装已重建"),
+    ("R29", "官方品牌图（assets/brand 横幅与核心形象）虽在图片跳过扩展名内，但属包内文件，必须随版本覆盖；其他图片继续保护。修复旧版升级后横幅不更新、需手动补图的缺口"),
 ]
 
 # ---------- 参数 ----------
@@ -96,6 +97,12 @@ NO_FETCH = "--no-fetch" in sys.argv
 PROTECT = [os.path.join("references", u"本地学情-S卷.md")]
 SKIP_DIRS = {".git", "__pycache__", u"教材", "node_modules", ".idea", ".vscode"}
 SKIP_EXT = {".pyc", ".pdf", ".zip", ".jpg", ".jpeg", ".png", ".heic", ".csv"}
+# R2.6.30：官方品牌图虽是图片扩展名，但是包内文件、必须随版本更新；
+# 其余图片（教材照片、台账截图等）继续保护、不覆盖。
+OFFICIAL_MEDIA = set(os.path.normcase(p) for p in (
+    os.path.join("assets", "brand", u"大脸猫-欢迎横幅.jpg"),
+    os.path.join("assets", "brand", u"大脸猫-核心形象-方形.png"),
+))
 
 LOG = []          # 过程日志
 CHANGED = {"add": [], "mod": [], "same": 0, "skip": []}
@@ -527,10 +534,10 @@ for dp, dns, fns in os.walk(SRC):
     dns[:] = [d for d in dns if d not in SKIP_DIRS]
     rel_dir = os.path.relpath(dp, SRC)
     for fn in fns:
-        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+        rel = fn if rel_dir == "." else os.path.join(rel_dir, fn)
+        if os.path.splitext(fn)[1].lower() in SKIP_EXT and os.path.normcase(rel) not in OFFICIAL_MEDIA:
             continue
         s = os.path.join(dp, fn)
-        rel = fn if rel_dir == "." else os.path.join(rel_dir, fn)
         t = os.path.join(INST, rel)
         if os.path.normcase(t) in protect_abs:
             CHANGED["skip"].append(rel)
@@ -566,18 +573,20 @@ src_rel = set()
 for dp, dns, fns in os.walk(SRC):
     dns[:] = [d for d in dns if d not in SKIP_DIRS]
     for fn in fns:
-        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+        rel_s = os.path.relpath(os.path.join(dp, fn), SRC)
+        if os.path.splitext(fn)[1].lower() in SKIP_EXT and os.path.normcase(rel_s) not in OFFICIAL_MEDIA:
             continue
-        src_rel.add(os.path.normcase(os.path.relpath(os.path.join(dp, fn), SRC)))
+        src_rel.add(os.path.normcase(rel_s))
 orphans = []
 for dp, dns, fns in os.walk(INST):
     dns[:] = [d for d in dns if d not in SKIP_DIRS]
     for fn in fns:
-        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+        rel_i = os.path.relpath(os.path.join(dp, fn), INST)
+        if os.path.splitext(fn)[1].lower() in SKIP_EXT and os.path.normcase(rel_i) not in OFFICIAL_MEDIA:
             continue
         if fn.startswith("."):
             continue          # .gitignore／.gitattributes 这类，旧版有、包里不带，不算孤儿
-        rel = os.path.relpath(os.path.join(dp, fn), INST)
+        rel = rel_i
         if os.path.normcase(rel) in protect_rel:
             continue
         if os.path.normcase(rel) not in src_rel:
@@ -1276,35 +1285,32 @@ else:
     say("交接单 : 预演不写盘（真跑会落在 %s）" % handoff_p)
 say("")
 
-# ---------- 8. 收尾 ----------
-say("—— 结果 ——")
-if WARN:
-    say("有 %d 条警告，升级不算干净完成：" % len(WARN))
-    for w in WARN:
-        say("  - " + w)
+# ---------- 8. 收尾（家长版精简回执：只给三板块，细节在交接单文件里） ----------
+# 功能摘要脚本不写死（会过期）：由调用方按 assets/升级回执模板.md 结合 SKILL 版本行补全。
 if not CHANGED["add"] and not CHANGED["mod"]:
-    say("文件层：无变化（已经是这个版本了）。")
+    say(u"**已是最新版本：%s**" % (V_NEW or u"当前版本"))
 else:
-    say("文件层：已更新到 %s。" % (V_NEW or "新版本"))
-say("")
-if TODO:
-    say("另有 %d 件小事待你（不影响功能，有时间再补）：" % len(TODO))
+    say(u"**升级完成：%s → %s**" % ((V_OLD or u"旧版"), (V_NEW or u"新版")))
+    say(u"")
+    say(u"**升级内容**")
+    say(u"- 核心：〈按升级回执模板，结合 SKILL 版本行用大白话填写〉")
+    say(u"- 次要：〈其余改动合并一条；没有写「无」〉")
+    say(u"")
+    say(u"**需要您配合的**")
+    human = []
+    if WARN:
+        human.append(u"有 %d 处需要留意（详细记录已存档，需要时我再说明）" % len(WARN))
+    # 新装机器才有的三件事；老用户升级通常无需重做
+    if not os.path.exists(os.path.join(INST, u"references", u"本地学情-S卷.md")):
+        human.append(u"首次使用：六个窗口各发一句开窗口令、建五条定时，具体口令在存档里可直接复制")
     for t in TODO:
-        say("  - " + t)
-    say("")
-say("你只剩三件事：① 六窗发口令 ② 五条定时重建 ③ 窗口 1 出五行回执")
-if PG and not still_missing:
-    say("课时进度已全自动：七科册次/版次/印次都已从原机读回，不用重录（窗口 3 核一次即可）")
-elif still_missing:
-    have = 7 - len(still_missing)
-    seg = []
-    if have:
-        seg.append(u"已有 %d 科" % have)
-    if filled:
-        seg.append(u"本次新填 %s" % u"、".join(filled))
-    say("课时进度：%s；还差 %s —— 让窗口 3 读版权页照片报一句，或家长说一句，不用七科重录"
-        % (u"，".join(seg) or u"原机没有可读的教材文字记录", u"、".join(still_missing)))
-if fetched_root:
-    say("（本次用的新包在 %s，要复查可直接看）" % fetched_root)
+        human.append(t)
+    if human:
+        for h in human:
+            say(u"- " + h)
+    else:
+        say(u"- 暂无，照常使用即可")
+say(u"")
+say(u"（完整技术记录已存档，需要查看路径或回滚方式时告诉我）")
 if DRY:
-    say("（这是预演。去掉 --dry-run 再跑一次就真改。）")
+    say(u"（这是预演。去掉 --dry-run 再跑一次就真改。）")

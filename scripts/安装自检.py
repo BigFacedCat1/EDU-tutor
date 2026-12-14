@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R12（2026-12-14）
+VERSION: R13（2026-12-14）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -486,7 +486,24 @@ if not os.path.exists(banner):
 add(u"㉘", u"首次欢迎强制（R2.6.28）", not miss28,
     u"欢迎语与横幅绑定、顺序图在上、禁版本号、图片在" if not miss28 else u"缺：" + u"；".join(miss28))
 
-print(u"=== edu-tutor 安装自检 R12 ===")
+# ㉙ R2.6.30 两项：官方图片随版本覆盖 ＋ 升级回执三板块
+up_t = rd(os.path.join(ROOT, "scripts", u"覆盖升级.py"))
+miss29 = []
+if u"OFFICIAL_MEDIA" not in up_t:
+    miss29.append(u"升级器缺官方图片白名单")
+if u"大脸猫-欢迎横幅.jpg" not in up_t:
+    miss29.append(u"白名单未含横幅")
+if not os.path.exists(os.path.join(ROOT, "assets", u"升级回执模板.md")):
+    miss29.append(u"缺升级回执模板")
+for k_ in (u"需要您配合的", u"已是最新版本"):
+    if k_ not in up_t:
+        miss29.append(u"升级器缺「%s」" % k_)
+if u"44." not in skill_t:
+    miss29.append(u"SKILL 缺第 44 条回执口径")
+add(u"㉙", u"图片覆盖＋回执三板块（R2.6.30）", not miss29,
+    u"品牌图自动覆盖、回执模板与三板块口径在" if not miss29 else u"缺：" + u"；".join(miss29))
+
+print(u"=== edu-tutor 安装自检 R13 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
