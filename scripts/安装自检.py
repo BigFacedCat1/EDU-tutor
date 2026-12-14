@@ -495,6 +495,8 @@ if u"大脸猫-欢迎横幅.jpg" not in up_t:
     miss29.append(u"白名单未含横幅")
 if not os.path.exists(os.path.join(ROOT, "assets", u"升级回执模板.md")):
     miss29.append(u"缺升级回执模板")
+if not os.path.exists(os.path.join(ROOT, "assets", u"核心功能清单.md")):
+    miss29.append(u"缺核心功能清单")
 for k_ in (u"需要您配合的", u"已是最新版本"):
     if k_ not in up_t:
         miss29.append(u"升级器缺「%s」" % k_)
