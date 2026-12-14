@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R11"
+VERSION = "R12"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -75,6 +75,7 @@ RULES = [
     ("R27", "改动条号清单 CHANGED_RULES 由发版人手工维护：每次发版把本次改过的 SKILL 条号写进去，升级器靠它判断与补充层是否冲突；漏写只会少提示，不会误删文件"),
     ("R28", "覆盖完自动跑一次定时体检：调 scripts/定时体检.py 读新包 assets/定时任务特征句.md 与包外 学情台账/_定时任务戳.md，判五条定时是新的还是老的，把要重建的条数与逐条缺句写进交接单「二·五」段；脚本改不了定时（定时绑在客户端调度上），只判、只出单，不许假装已重建"),
     ("R29", "官方品牌图（assets/brand 横幅与核心形象）虽在图片跳过扩展名内，但属包内文件，必须随版本覆盖；其他图片继续保护。修复旧版升级后横幅不更新、需手动补图的缺口"),
+    ("R30", "双模式输出：家长端默认只打印三板块回执，过程细节只进 LOG 与交接单；开发机加 --dev 打印全部过程用于核对落地，信息不丢、只是分场合显示"),
 ]
 
 # ---------- 参数 ----------
@@ -93,6 +94,9 @@ DRY = "--dry-run" in sys.argv
 FORCE_DOWN = "--force-downgrade" in sys.argv
 RULES_MODE = "--rules" in sys.argv
 NO_FETCH = "--no-fetch" in sys.argv
+# R2.6.32：开发机核对落地用 --dev，打印全部过程；家长端默认只打印三板块回执，
+# 过程细节仍完整写进 LOG 与交接单，不丢信息。
+DEV = "--dev" in sys.argv
 
 PROTECT = [os.path.join("references", u"本地学情-S卷.md")]
 SKIP_DIRS = {".git", "__pycache__", u"教材", "node_modules", ".idea", ".vscode"}
@@ -110,9 +114,11 @@ WARN = []
 TODO_HUMAN = []   # 只剩人做的事
 TODO = []         # 待补的数据口子（不影响文件层完成，不算警告）
 
-def say(s=""):
-    print(s)
+def say(s="", loud=False):
     LOG.append(s)
+    # 开发模式全打印；家长端只打印三板块(loud)与致命停机提示；其余只进 LOG/交接单
+    if DEV or loud or s.startswith("[停]"):
+        print(s)
 
 def rd(p):
     if not os.path.exists(p):
@@ -164,7 +170,7 @@ if RULES_MODE:
     print("=== 覆盖升级器 %s · 全部规则 ===" % VERSION)
     for no, r in RULES:
         print("%s  %s" % (no, r))
-    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑；加 --dry-run 只预演；--rollback <快照> 回滚本地学情。")
+    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑，家长端只打印三板块回执；加 --dev 开发模式，打印全部过程用于核对落地；加 --dry-run 只预演；--rollback <快照> 回滚本地学情。")
     sys.exit(0)
 
 # ---------- 回滚 ----------
@@ -1288,15 +1294,15 @@ say("")
 # ---------- 8. 收尾（家长版精简回执：只给三板块，细节在交接单文件里） ----------
 # 功能摘要脚本不写死（会过期）：由调用方按 assets/升级回执模板.md 结合 SKILL 版本行补全。
 if not CHANGED["add"] and not CHANGED["mod"]:
-    say(u"**已是最新版本：%s**" % (V_NEW or u"当前版本"))
+    say(u"**已是最新版本：%s**" % (V_NEW or u"当前版本"), loud=True)
 else:
-    say(u"**升级完成：%s → %s**" % ((V_OLD or u"旧版"), (V_NEW or u"新版")))
-    say(u"")
-    say(u"**升级内容**")
-    say(u"- 核心：〈按升级回执模板，结合 SKILL 版本行用大白话填写〉")
-    say(u"- 次要：〈其余改动合并一条；没有写「无」〉")
-    say(u"")
-    say(u"**需要您配合的**")
+    say(u"**升级完成：%s → %s**" % ((V_OLD or u"旧版"), (V_NEW or u"新版")), loud=True)
+    say(u"", loud=True)
+    say(u"**升级内容**", loud=True)
+    say(u"- 核心：〈按升级回执模板，结合 SKILL 版本行用大白话填写〉", loud=True)
+    say(u"- 次要：〈其余改动合并一条；没有写「无」〉", loud=True)
+    say(u"", loud=True)
+    say(u"**需要您配合的**", loud=True)
     human = []
     if WARN:
         human.append(u"有 %d 处需要留意（详细记录已存档，需要时我再说明）" % len(WARN))
@@ -1307,10 +1313,10 @@ else:
         human.append(t)
     if human:
         for h in human:
-            say(u"- " + h)
+            say(u"- " + h, loud=True)
     else:
-        say(u"- 暂无，照常使用即可")
-say(u"")
-say(u"（完整技术记录已存档，需要查看路径或回滚方式时告诉我）")
+        say(u"- 暂无，照常使用即可", loud=True)
+say(u"", loud=True)
+say(u"（完整技术记录已存档，需要查看路径或回滚方式时告诉我）", loud=True)
 if DRY:
-    say(u"（这是预演。去掉 --dry-run 再跑一次就真改。）")
+    say(u"（这是预演。去掉 --dry-run 再跑一次就真改。）", loud=True)

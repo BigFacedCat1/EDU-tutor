@@ -497,7 +497,7 @@ if not os.path.exists(os.path.join(ROOT, "assets", u"升级回执模板.md")):
     miss29.append(u"缺升级回执模板")
 if not os.path.exists(os.path.join(ROOT, "assets", u"核心功能清单.md")):
     miss29.append(u"缺核心功能清单")
-for k_ in (u"需要您配合的", u"已是最新版本"):
+for k_ in (u"需要您配合的", u"已是最新版本", u"--dev"):
     if k_ not in up_t:
         miss29.append(u"升级器缺「%s」" % k_)
 if u"44." not in skill_t:
