@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R13（2026-12-14）
+VERSION: R17（R2.6.36，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -447,8 +447,8 @@ else:
 chk_p = os.path.join(ROOT, "scripts", u"定时体检.py")
 if not os.path.exists(chk_p):
     miss26.append(u"缺 scripts/定时体检.py")
-elif 'VERSION = "R1"' not in rd(chk_p):
-    miss26.append(u"定时体检.py 缺 VERSION 常量")
+elif 'VERSION = "R2"' not in rd(chk_p):
+    miss26.append(u"定时体检.py 版本不是 R2")
 if u"定时体检" not in s:
     miss26.append(u"SKILL 缺「定时体检」口径")
 add(u"㉖", u"定时特征句与体检（第 42 条）", not miss26,
@@ -534,7 +534,24 @@ for k_ in (u"不许为假期计划", u"R2.6.35", u"开启寒暑假计划"):
 add(u"㉜", u"假期不建独立窗（R2.6.35）", not miss32,
     u"D 卷口令激活、误建窗作废" if not miss32 else u"缺：" + u"；".join(miss32))
 
-print(u"=== edu-tutor 安装自检 R16 ===")
+# ㉝ 家长设定推送时间（R2.6.36：时间不写死，装完家长发「设定推送时间」自定）
+miss33 = []
+_sk36 = rd(SK)
+_talk36 = rd(TALK)
+for k_ in (u"设定推送时间", u"46.", u"建议时间"):
+    if k_ not in _sk36:
+        miss33.append(u"SKILL 缺「%s」" % k_)
+for k_ in (u"家长设定推送时间", u"自然语言时间解析表", u"用建议"):
+    if k_ not in _talk36:
+        miss33.append(u"话术 缺「%s」" % k_)
+# 反向：六窗提示词与 query 里不许残留写死的推送时刻（建议表里的时点不在此列）
+for bad_ in (u"现在是 17:00", u"17:00 推今晚清单", u"18:45 起", u"21:40 接在本窗尾"):
+    if bad_ in _talk36:
+        miss33.append(u"话术残留写死时点「%s」" % bad_)
+add(u"㉝", u"家长设定推送时间（R2.6.36）", not miss33,
+    u"第46条与设定流程齐、提示词无硬时间" if not miss33 else u"缺：" + u"；".join(miss33[:4]))
+
+print(u"=== edu-tutor 安装自检 R17 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
