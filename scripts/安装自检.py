@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R18（R2.6.37，2026-12-15）
+VERSION: R19（R2.6.38，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
 回归集：R1 用 2026-12-12 的 R2.6 包跑通；改版后若任一项由 PASS 变 FAIL，先判是规则变了还是包坏了。
 """
-import io, os, re, sys, hashlib
+import io, os, re, sys, hashlib, subprocess, json
+
+VERSION = "R19"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -33,19 +35,74 @@ R = []  # (序号, 名称, 状态, 说明)
 def add(no, name, ok, detail, skip=False):
     R.append((no, name, "SKIP" if skip else ("PASS" if ok else "FAIL"), detail))
 
+# ---------- 唯一版本源（第 48 条）----------
+# 版本号只在 scripts/版本.py 的 SKILL_VERSION 与 SCRIPT_BASELINE 里维护。
+# 本自检一律引用它，绝不写死 'VERSION = "Rx"' 这类字面值：
+# 那样一旦脚本升版，安装完全正确也会被判失败，而最省事的"修复"
+# 就是把版本号改回去 —— 版本倒退、自检全绿，检查器与被检查对象互相掩护。
+VERPY = os.path.join(ROOT, "scripts", u"版本.py")
+
+def load_versions():
+    try:
+        r = subprocess.run([sys.executable, VERPY, "--json"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        for ln in (r.stdout or "").split("\n"):
+            if ln.strip().startswith("{"):
+                return json.loads(ln.strip())
+    except Exception:
+        pass
+    return {}
+
+def vkey(v):
+    m = re.match(r"^\s*[RVrv]?([0-9]+(?:\.[0-9]+)*)\s*$", (v or "").strip())
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+def cmpver(a, b):
+    ka, kb = vkey(a), vkey(b)
+    if not ka or not kb:
+        return 0
+    n = max(len(ka), len(kb))
+    ka, kb = ka + (0,) * (n - len(ka)), kb + (0,) * (n - len(kb))
+    return (ka > kb) - (ka < kb)
+
+VS = load_versions()
+SKILL_CONST = VS.get("skill_version") or u""
+
+def script_ok(name):
+    """只判「可解析且 ≥ 基线」。高于基线＝正常升级，必须判合格。"""
+    got = (VS.get("scripts") or {}).get(name) or u""
+    base = (VS.get("baseline") or {}).get(name) or u""
+    if not got:
+        return False, u"%s.py 读不到版本（版本源）" % name
+    if not base:
+        return True, u"%s %s（未登记基线）" % (name, got)
+    if cmpver(got, base) < 0:
+        return False, (u"%s.py 版本 %s 低于基线 %s —— 应升级脚本，"
+                       u"不许把版本号改回旧值（第 48 条 V2）" % (name, got, base))
+    return True, u"%s %s（基线 %s）" % (name, got, base)
+
 SK = os.path.join(ROOT, "SKILL.md")
 TALK = os.path.join(ROOT, "assets", "启动口令与定时任务话术.md")
 TPL = os.path.join(ROOT, "assets", "台账模板")
 TEST = os.path.join(ROOT, "assets", "验收测试-20题.md")
 FULL = os.path.join(ROOT, "references", "V2.1.3-完整规则.md")
 
-# ① 版本行
+# ① 版本行（与唯一版本源比对，不写死字面值）
 v = ""
 if os.path.exists(SK):
     head = "\n".join(rd(SK).split("\n")[:30])
     m = re.search(r"技能版本\**：\s*(R2\.\d+[^\s（(]*)", head)
     v = m.group(1) if m else ""
-add(u"①", u"版本行", bool(v), (u"读到 " + v) if v else u"未读到版本行")
+ok1 = bool(v) and bool(SKILL_CONST) and (v == SKILL_CONST)
+if ok1:
+    d1 = u"读到 %s，与版本源一致" % v
+elif not SKILL_CONST:
+    d1 = u"读不到 scripts/版本.py 的 SKILL_VERSION（唯一版本源缺失）"
+elif v:
+    d1 = u"SKILL 版本行是 %s，版本源是 %s，不一致" % (v, SKILL_CONST)
+else:
+    d1 = u"未读到版本行"
+add(u"①", u"版本行", ok1, d1)
 
 # ② 第 35 条与六句口令
 s = rd(SK) if os.path.exists(SK) else ""
@@ -126,7 +183,8 @@ else:
 # ⑪ 仓库 ↔ 已安装 十文件哈希
 files = [u"安装与升级指令.md", u"README.md", u"SKILL.md", u"assets/六窗共享层与写权限.md",
          u"assets/启动口令与定时任务话术.md", u"assets/会话切换头-R2.5.md", u"assets/验收测试-20题.md",
-         u"assets/升级指南-数据不丢.md", u"references/V2.1.3-完整规则.md", u"references/edu-tutor-log.md"]
+         u"assets/升级指南-数据不丢.md", u"references/V2.1.3-完整规则.md", u"references/edu-tutor-log.md",
+         u"scripts/版本.py"]
 def md5(p):
     h = hashlib.md5()
     with open(p, "rb") as f: h.update(f.read())
@@ -136,7 +194,8 @@ if os.path.exists(INST):
     for f in files:
         a = os.path.join(ROOT, *f.split("/")); b = os.path.join(INST, *f.split("/"))
         if not (os.path.exists(a) and os.path.exists(b)) or md5(a) != md5(b): diff.append(f)
-    add(u"⑪", u"仓库↔已安装 哈希", not diff, u"10 文件一致" if not diff else u"不一致 " + str(len(diff)) + u" 个")
+    add(u"⑪", u"仓库↔已安装 哈希", not diff,
+        (u"%d 文件一致" % len(files)) if not diff else u"不一致 " + str(len(diff)) + u" 个")
 else:
     add(u"⑪", u"仓库↔已安装 哈希", True, u"未找到已安装目录，跳过", skip=True)
 
@@ -448,8 +507,10 @@ else:
 chk_p = os.path.join(ROOT, "scripts", u"定时体检.py")
 if not os.path.exists(chk_p):
     miss26.append(u"缺 scripts/定时体检.py")
-elif 'VERSION = "R2"' not in rd(chk_p):
-    miss26.append(u"定时体检.py 版本不是 R2")
+else:
+    _ok26, _d26 = script_ok(u"定时体检")
+    if not _ok26:
+        miss26.append(_d26)
 if u"定时体检" not in s:
     miss26.append(u"SKILL 缺「定时体检」口径")
 add(u"㉖", u"定时特征句与体检（第 42 条）", not miss26,
@@ -568,8 +629,10 @@ for cf in (u"README.md", u"版本沿革.md", u"增长流水-历史.md"):
 _arch_py = os.path.join(ROOT, "scripts", u"版本归档.py")
 if not os.path.exists(_arch_py):
     miss34.append(u"缺 scripts/版本归档.py")
-elif 'VERSION = "R1"' not in rd(_arch_py):
-    miss34.append(u"版本归档.py 版本不是 R1")
+else:
+    _ok34, _d34 = script_ok(u"版本归档")
+    if not _ok34:
+        miss34.append(_d34)
 for k_ in (u"47.", u"归档旧版本", u"查看版本沿革", u"冷热分层"):
     if k_ not in _sk36:
         miss34.append(u"SKILL 缺第47条「%s」" % k_)
@@ -582,7 +645,26 @@ for bad_ in (u"初始建包", u"R2.6.35 定防呆"):
 add(u"㉞", u"版本归档冷热边界（R2.6.36）", not miss34,
     u"冷区三件齐、归档脚本与第47条在、热区无历史残留" if not miss34 else u"缺：" + u"；".join(miss34[:4]))
 
-print(u"=== edu-tutor 安装自检 R18 ===")
+# ㉟ 唯一版本源（第 48 条）：文档、脚本、自检引用同一常量，且版本不许倒退
+miss35 = []
+if not VS:
+    miss35.append(u"读不到 scripts/版本.py 的版本表（唯一版本源缺失）")
+else:
+    _iss = VS.get("issues") or []
+    if _iss:
+        miss35.append(u"版本源报 %d 处不一致：%s" % (len(_iss), u"；".join(_iss[:3])))
+    _hmax = VS.get("history_max") or u""
+    _cur = VS.get("skill_version") or u""
+    if _hmax and _cur and cmpver(_cur, _hmax) < 0:
+        miss35.append(u"版本倒退：当前 %s 低于版本沿革里的历史最高 %s"
+                      u"（发布过的版本不许假装没发生，第 48 条 V4）" % (_cur, _hmax))
+if u"48." not in _sk36 or u"只升不降" not in _sk36:
+    miss35.append(u"SKILL 缺第 48 条版本铁律（唯一版本源／只升不降）")
+_d35_ok = (u"冷区三件齐" if not miss35 else u"缺：" + u"；".join(miss35[:3]))
+add(u"㉟", u"唯一版本源（第 48 条）", not miss35,
+    (u"文档、脚本、自检同引用 %s，无版本倒退" % (SKILL_CONST or u"版本源")) if not miss35 else _d35_ok)
+
+print(u"=== edu-tutor 安装自检 %s ===" % VERSION)
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))

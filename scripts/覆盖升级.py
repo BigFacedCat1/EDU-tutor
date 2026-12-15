@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R14（R2.6.37，2026-12-15）
+VERSION: R15（R2.6.38，2026-12-15）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R14"
+VERSION = "R15"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -1173,6 +1173,31 @@ if ACHECK:
 else:
     say("[版本归档] 没跑成（不影响覆盖），交接单会写「未校验」")
 
+# ---------- 6.8 唯一版本源校验（第 48 条：防版本倒退） ----------
+say("—— 第 6.8 步：唯一版本源校验 ——")
+VCHECK = {}
+try:
+    _vp = os.path.join(SRC, "scripts", u"版本.py")
+    if os.path.isfile(_vp):
+        _r = subprocess.run([sys.executable, _vp, "--json"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        for _l in (_r.stdout or "").split("\n"):
+            if _l.strip().startswith("{"):
+                VCHECK = json.loads(_l.strip())
+except Exception:
+    VCHECK = {}
+if VCHECK:
+    _cur = VCHECK.get("skill_version") or u"?"
+    _hmax = VCHECK.get("history_max") or u""
+    if not VCHECK.get("ok"):
+        # 版本源自身的 issues 已含「低于历史最高」的倒退判定，这里不重复判
+        say("[版本源] 不一致：%s" % u"；".join((VCHECK.get("issues") or [])[:3]))
+        WARN.append(u"版本源不一致：" + u"；".join((VCHECK.get("issues") or [])[:4]))
+    else:
+        say("[版本源] 一致：当前 %s（历史最高 %s）" % (_cur, _hmax or u"—"))
+else:
+    say("[版本源] 没跑成（不影响覆盖），交接单会写「未校验」")
+
 # ---------- 7. 交接单 ----------
 say("—— 第 7 步：生成升级交接单 ——")
 todo = []
@@ -1290,6 +1315,9 @@ body.append(u"- 待窗口 3 核的错题补填：%d 行（见日志原文，脚�
 body.append(u"- 版本归档冷热边界：%s" % (
     u"合规（热区只留当前版本，历史在冷区 archive，默认不主动读取）" if ACHECK.get("compliant")
     else (u"不合规：" + u"；".join(ACHECK.get("issues") or []) if ACHECK else u"未校验")))
+body.append(u"- 唯一版本源：%s" % (
+    (u"一致，当前 %s" % (VCHECK.get("skill_version") or u"?")) if VCHECK.get("ok")
+    else (u"不一致：" + u"；".join((VCHECK.get("issues") or [])[:3]) if VCHECK else u"未校验")))
 sec = 6
 if WARN:
     body.append(u"")

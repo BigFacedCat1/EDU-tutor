@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 版本归档（冷热分层边界校验与归档索引）
-VERSION: R1（R2.6.37，2026-12-15）
+VERSION: R2（R2.6.38，2026-12-15）
 
 它解决什么：
   系统随版本不断升级，历史口令、历史流水、旧版包若都堆在运行时会读取的热区，
@@ -32,7 +32,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
 
 RULES = [
     ("A01", "热区只留当前版本：SKILL.md 版本行只写当前版本，历史沿革移入冷区，不在主文件展开"),
@@ -41,6 +41,7 @@ RULES = [
     ("A04", "冷区默认不主动读取：只有发「查看版本沿革」或排查历史时才 Read，按需 grep 不整目录加载"),
     ("A05", "旧安装包 zip 不进技能目录、不进 git，统一放项目工作区 版本归档/旧版包，只占磁盘不耗 token"),
     ("A06", "本脚本只校验不破坏：不移动不删除文件，把合规结论交给安装自检、升级器与系统规则窗"),
+    ("A07", "版本源唯一：scripts/版本.py 的 SKILL_VERSION 是唯一版本来源，SKILL 版本行必须等于它；版本号只升不降"),
 ]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -98,6 +99,19 @@ def check():
     for bad in HOT_FORBIDDEN:
         if bad in skill_txt or bad in log_txt:
             issues.append(u"热区残留历史沿革串：%s" % bad)
+
+    # 版本源唯一（第 48 条）：scripts/版本.py 才是版本出处，SKILL 版本行必须等于它
+    vt = rd(os.path.join(HERE, u"版本.py"))
+    if not vt:
+        issues.append(u"缺 scripts/版本.py（唯一版本源）")
+    else:
+        m = re.search(r'(?m)^SKILL_VERSION\s*=\s*["\']([^"\']+)["\']', vt)
+        const = m.group(1).strip() if m else u""
+        if not const:
+            issues.append(u"版本.py 读不到 SKILL_VERSION")
+        elif cur and const != cur:
+            issues.append(u"版本源 SKILL_VERSION=%s 与 SKILL.md 版本行 %s 不一致"
+                          % (const, cur))
 
     return cur, issues
 
