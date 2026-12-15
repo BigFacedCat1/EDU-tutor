@@ -26,8 +26,13 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
 MIN_PY = (3, 8)
+
+# 硬阻断项：任何一项 FAIL 都算「这台机器不能继续装」，退出码一律非 0。
+# ⑤ 技能目录位置在 R2 由「仅提示」改为硬阻断：解压错位置的机器，
+#   豆包读不到 SKILL.md，后面每一步都是白跑，必须在第一步就停下。
+HARD_ITEMS = (u"①", u"②", u"③", u"④", u"⑤")
 
 # 完整版必须齐全的脚本（缺一个就装不成完整版）
 REQUIRED_SCRIPTS = [
@@ -46,8 +51,12 @@ RULES = [
     ("E02", "完整版必须脚本齐全：缺任何一个关键脚本即判不完整，不许只装一半就说装好了"),
     ("E03", "技能目录必须可写：不可写则自检、升级、回滚全都做不了，属硬阻断"),
     ("E04", "中文路径与 UTF-8 编码必须实际验证：读一个中文文件名并比对内容，不靠「应该没问题」"),
-    ("E05", "只检测不修改：本脚本不装东西、不改配置、不碰台账，只出结论"),
+    ("E05", "①–⑤ 全部是硬阻断项：任何一项 FAIL 即退出码非 0，安装编排必须据此停下；"
+            "⑤ 技能目录位置不合格时，豆包读不到 SKILL.md，绝不许「提示一下继续装」"),
+    ("E06", "只检测不修改：本脚本不装东西、不改配置、不碰台账，只出结论"),
 ]
+
+HARD_ITEMS_DOC = u"①–⑤"  # 仅给文案引用，判据以 HARD_ITEMS 为准
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -138,6 +147,12 @@ def detect():
     return R
 
 
+def hard_fails(rows):
+    """硬阻断判定：唯一入口。main 与 selftest 都走它，避免两处各写一套口径。
+    R2 起 ⑤ 技能目录位置也在硬阻断里（R1 只挡 ①–④，位置错了照样返回 0）。"""
+    return [r for r in rows if r[0] in HARD_ITEMS and r[2] == "FAIL"]
+
+
 def run_selftest():
     print(u"=== 环境检测 回归集（%s）===" % VERSION)
     rows = detect()
@@ -150,7 +165,15 @@ def run_selftest():
     print(u"案例3 状态值合法：%s" % (u"过" if ok3 else u"不合格"))
     ok4 = len(REQUIRED_SCRIPTS) >= 8 and u"版本.py" in REQUIRED_SCRIPTS
     print(u"案例4 关键脚本清单含版本源：%s" % (u"过" if ok4 else u"不合格"))
-    return 0 if (ok1 and ok2 and ok3 and ok4) else 1
+    # 案例5：⑤ 位置 FAIL 必须被算进硬阻断（R1 曾漏掉，导致位置错也能返回 0）
+    fake_bad = [(u"①", u"Python 版本", "PASS", u""), (u"⑤", u"技能目录位置", "FAIL", u"")]
+    ok5 = len(hard_fails(fake_bad)) == 1
+    print(u"案例5 ⑤ 位置 FAIL 算硬阻断：%s" % (u"过" if ok5 else u"不合格"))
+    # 案例6：全 PASS 时不许有任何硬阻断
+    fake_ok = [(n, u"", "PASS", u"") for n in HARD_ITEMS]
+    ok6 = len(hard_fails(fake_ok)) == 0
+    print(u"案例6 全 PASS 时不误杀：%s" % (u"过" if ok6 else u"不合格"))
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6) else 1
 
 
 def main():
@@ -163,7 +186,7 @@ def main():
         return run_selftest()
 
     rows = detect()
-    hard = [r for r in rows if r[0] in (u"①", u"②", u"③", u"④") and r[2] == "FAIL"]
+    hard = hard_fails(rows)
 
     if "--json" in sys.argv:
         print(json.dumps({"version": VERSION, "ok": not hard,

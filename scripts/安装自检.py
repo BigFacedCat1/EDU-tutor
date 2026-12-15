@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R23"
+VERSION = "R24"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -170,7 +170,7 @@ add(u"④", u"六窗三句口径", not bad, u"六窗齐" if not bad else u"；".
 
 # ⑤ 台账七件模板
 need = [u"_个人信息核对戳.md", u"_写入锁.md", u"_数据授权与留痕.md", u"_跨窗转交单.md", u"假期预习计划表.md",
-        u"台账目录-同根分档.md", u"四张表空模板.md", u"教材页码对照表.md", u"课时进度.md"]
+        u"台账目录-同根分档.md", u"五张表空模板.md", u"教材页码对照表.md", u"课时进度.md"]
 lost = [n for n in need if not os.path.exists(os.path.join(TPL, n))]
 add(u"⑤", u"台账模板九件", not lost, u"九件齐" if not lost else u"缺：" + u"、".join(lost))
 
@@ -409,7 +409,7 @@ add(u"⑳", u"语音友好输出（第 38 条）", not miss20,
 # ㉑ 一题一号（第 39 条）：四前缀、号形、迁移脚本、模板四列、Z20
 MIG = os.path.join(ROOT, "scripts", u"编号迁移.py")
 mig_txt = rd(MIG) if os.path.exists(MIG) else u""
-TPL = os.path.join(ROOT, "assets", u"台账模板", u"四张表空模板.md")
+TPL = os.path.join(ROOT, "assets", u"台账模板", u"五张表空模板.md")
 tpl_txt = rd(TPL) if os.path.exists(TPL) else u""
 ok39 = (u"39. **一题一号" in s) and (u"HL" in s) and (u"RJ" in s) and (u"ZY" in s) and (u"XK" in s) \
     and (u"前缀-月日-当日流水" in s) and (u"Z20" in s)
@@ -494,7 +494,7 @@ add(u"㉓", u"窗名统一（第 13 条）", not miss23,
 
 # ㉔ 家长规则补充层（第 26 条 ⑬–⑮，R2.6.20）
 miss24 = []
-TPL_DIR = os.path.join(ROOT, "assets", u"台账模板")   # 注意：上文 TPL 已被覆盖成「四张表空模板.md」的完整路径
+TPL_DIR = os.path.join(ROOT, "assets", u"台账模板")   # 注意：上文 TPL 已被覆盖成「五张表空模板.md」的完整路径
 sup_tpl = os.path.join(TPL_DIR, u"家长规则补充.md")
 if not os.path.exists(sup_tpl):
     miss24.append(u"缺包内空模板 家长规则补充.md")
@@ -965,6 +965,37 @@ add(u"㊸", u"备份演练与数据到期（P1/P2）", not _m43,
     skip=(not _m43 and not _days43))
 if _hint43 and not _m43 and not _days43:
     R[-1] = (R[-1][0], R[-1][1], R[-1][2], _hint43)
+
+# ---------- ㊹ 环境检测硬阻断不许退化成「提示」（R2.8.2）----------
+# 要防的是：⑤ 技能目录位置明明 FAIL，退出码还是 0，安装编排只看退码于是放行。
+# 判据落在实证上：源码里 ⑤ 必须在 HARD_ITEMS 内；跑回归集案例 5、6 必须过。
+_env = os.path.join(ROOT, "scripts", u"环境检测.py")
+_m44 = []
+if not os.path.exists(_env):
+    _m44.append(u"缺 scripts/环境检测.py：装之前没人照镜子")
+else:
+    _t44 = rd(_env)
+    if u"HARD_ITEMS" not in _t44:
+        _m44.append(u"没有 HARD_ITEMS 常量：硬阻断项散在各处，改一处漏一处")
+    elif not re.search(u"HARD_ITEMS\\s*=\\s*\\([^)]*⑤", _t44, re.S):
+        _m44.append(u"⑤ 技能目录位置不在硬阻断里：位置装错了也可能返回 0")
+    if u"hard_fails" not in _t44:
+        _m44.append(u"没有 hard_fails() 唯一判定入口：终端与 --json 可能各判一套")
+    try:
+        _r44 = subprocess.run([sys.executable, _env, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        _o44 = _r44.stdout or u""
+        if _r44.returncode != 0:
+            _m44.append(u"环境检测自测不通（退码 %d）" % _r44.returncode)
+        for _c44 in (u"案例5", u"案例6"):
+            _ln44 = [_x for _x in _o44.splitlines() if _c44 in _x]
+            if (not _ln44) or (u"过" not in _ln44[0]):
+                _m44.append(u"%s 不过：⑤ 硬阻断或「不误杀」判据已失效" % _c44)
+    except Exception as _e44:
+        _m44.append(u"跑不起来自测：%s" % _e44)
+add(u"㊹", u"环境检测硬阻断不退化成提示", not _m44,
+    u"①–⑤ 全是硬阻断、判定入口唯一、回归集实证通过" if not _m44
+    else (u"缺：" + u"；".join(_m44[:3])))
 
 p = f = k = 0
 for no, name, st, detail in R:

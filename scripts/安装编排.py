@@ -20,7 +20,7 @@ VERSION: R2（R2.8.1，2026-12-15）
   python scripts\\安装编排.py --rules / --selftest
 退出码：0 全部完成｜2 有阻断或失败（安装未完成）｜3 未过授权门｜4 参数错
 """
-import io, os, sys, json, shutil, subprocess, datetime
+import io, os, sys, json, shutil, subprocess, datetime, re
 
 for _s in ("stdout", "stderr"):
     try:
@@ -28,9 +28,10 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R2"
+VERSION = "R3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
 
 def arg(name, default=None):
     for i, a in enumerate(sys.argv):
@@ -144,6 +145,11 @@ INST = arg("--inst", auto_inst())
 
 def state_path():
     base = LE_LEDGER or os.path.join(os.environ.get("LOCALAPPDATA") or ROOT, u"edu-tutor")
+    if LE_LEDGER and not os.path.isdir(LE_LEDGER):
+        # 家长指定的台账目录还不存在：这里只算路径，不建目录。
+        # 理由：S1 环境检测 / S2 授权门没过时，一个文件都不许落在用户机器上；
+        # 目录由 save_state 在真正写入那一刻才建。
+        return os.path.join(LE_LEDGER, u"_安装进度.json")
     if not os.path.isdir(base):
         try:
             os.makedirs(base)
@@ -162,7 +168,14 @@ def load_state():
 
 def save_state(st):
     st["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    w(state_path(), json.dumps(st, ensure_ascii=False, indent=2))
+    p = state_path()
+    d = os.path.dirname(p)
+    if d and not os.path.isdir(d):
+        try:
+            os.makedirs(d)
+        except Exception:
+            pass
+    w(p, json.dumps(st, ensure_ascii=False, indent=2))
 
 # ---------- 输出 ----------
 def say(msg):
@@ -182,6 +195,7 @@ def run_step(script_name, args, label):
     tail = [x for x in (r.stdout or u"").strip().splitlines() if x.strip()][-6:]
     for ln in tail:
         say(u"    │ " + ln)
+    LAST_OUT[0] = r.stdout or u""
     if r.returncode == 0:
         return True, u"%s 通过" % label
     if r.returncode == 2:
@@ -193,6 +207,16 @@ def s1_env():
     ok, d = run_step(u"环境检测.py", [], u"环境检测")
     if not ok and u"缺 scripts/环境检测.py" in d:
         return True, u"无环境检测脚本（轻量版场景），跳过"
+    # 双通道复核：退出码之外，再按文本判一次硬阻断项。
+    # 理由：R2.8.1 之前 ⑤ 技能目录位置 FAIL 仍返回 0，编排只看退码会放行。
+    # 现在脚本已改硬阻断，这里再挡一道，防「退码对了、判据又被人改回去」。
+    txt = LAST_OUT[0] or u""
+    for ln in txt.splitlines():
+        s = ln.strip()
+        # 只认「行首是 ①–⑤ 且同一行出现 FAIL」的检测行，避免误伤正文里的字样
+        if s[:1] in (u"①", u"②", u"③", u"④", u"⑤") and u"FAIL" in s:
+            return False, (u"环境检测「%s」判 FAIL（硬阻断）：解压位置或环境不对，"
+                           u"装完豆包也读不到 SKILL.md；改好再重跑本命令" % s.split(u"FAIL")[0].strip())
     return ok, d
 
 # ---------- S2 监护人授权门 ----------
@@ -405,7 +429,8 @@ def main():
         say(u"  已清空安装进度")
     if not st.get("started"):
         st["started"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        save_state(st)
+        # 只记在内存里，不落盘：S1 环境、S2 授权没过之前，用户机器上不许出现任何文件。
+        # 落盘推迟到第一步真正通过之后（见下面的循环）。
 
     if flag("--status"):
         say(u"=== 安装进度（%s）===" % st.get("version"))
@@ -457,7 +482,12 @@ def main():
             ok, d = fn()
         st["steps"][sid] = {"status": "done" if ok else "failed", "detail": d,
                             "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-        save_state(st)
+        # 落盘门槛：S1 环境、S2 授权没过之前，连进度文件都不建。
+        # S1 成功也不落盘（重跑只花几秒，换来「没授权就一个文件都不出现」）；
+        # 授权门通过后才开始记，从 S3 起才有断点续装。
+        persist = (sid not in ("S1", "S2")) or (sid == "S2" and ok)
+        if persist:
+            save_state(st)
         if not ok:
             say(u"    ✗ %s" % d)
             say(u"")
