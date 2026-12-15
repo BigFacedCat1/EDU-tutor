@@ -8,6 +8,8 @@ desktop.ini
 _*.md
 _*.py
 _*.xml
+_*.jsonl
+*.lock
 
 # 私人与项目数据（切勿提交）
 *.token

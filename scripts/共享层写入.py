@@ -24,14 +24,18 @@ VERSION: R1
   「协作约定，非技术隔离」。技术拦不住任何一窗直接写盘，能保证的是「按单一入口
   写就绝不丢数据，且写了都留痕」。脚本查不到的绕过写入，用 --status 的指纹比对发现。
 
-用法：
+用法（在台账所在目录里跑；台账不在当前目录就加 --ledger 指过去）：
   python scripts\\共享层写入.py --file "学情台账/_共享层变更日志.md" --append-line "窗3｜新增 2 行" --who 窗3
+  python scripts\\共享层写入.py --ledger "D:\\学情台账根" --file "_共享层变更日志.md" --append-line "…" --who 窗3
   python scripts\\共享层写入.py --file "学情台账/错题轻量层.csv" --read
   python scripts\\共享层写入.py --file "..." --replace-old "旧文本" --new "新文本" --who 窗4
   python scripts\\共享层写入.py --file "..." --append-line "..." --who 窗2 --timeout 10 --dry-run
   python scripts\\共享层写入.py --status            # 看锁占用与指纹是否被绕过改动
   python scripts\\共享层写入.py --rules
   python scripts\\共享层写入.py --selftest
+
+文件放哪：代码在技能目录，数据在包外。写入日志 `_写入日志.jsonl` 落在台账根（--ledger 或当前目录），
+不写进技能目录——技能目录会被覆盖升级，日志写在里面等于每次升级清空。
 
 退出码：0 成功／2 锁被占或超时（可重试）／3 参数错／4 目标不存在（--read 除外）
 """
@@ -58,7 +62,10 @@ RULES = [
 ]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+SKILL_ROOT = os.path.dirname(HERE)
+# 台账根：默认当前目录，可用 --ledger 指定。日志与文件解析都挂在这里——
+# 技能目录只放代码，数据（含写入日志）一律在包外，覆盖升级冲不掉。
+LEDGER = os.getcwd()
 
 
 def arg(name, default=None):
@@ -187,13 +194,13 @@ def log_write(target, who, action, nbytes, after_sha):
     row = {
         "ts": now(),
         "who": who or u"未署名",
-        "file": os.path.relpath(target, ROOT).replace("\\", "/"),
+        "file": os.path.relpath(target, LEDGER).replace("\\", "/"),
         "action": action,
         "bytes": nbytes,
         "sha12": after_sha,
         "ver": VERSION,
     }
-    p = os.path.join(ROOT, LOG_NAME)
+    p = os.path.join(LEDGER, LOG_NAME)
     try:
         with io.open(p, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -244,7 +251,7 @@ def do_write(target, who, action, transform, dry):
 
 
 def status():
-    logp = os.path.join(ROOT, LOG_NAME)
+    logp = os.path.join(LEDGER, LOG_NAME)
     rows = []
     if os.path.exists(logp):
         for ln in rd_text(logp).split("\n"):
@@ -265,7 +272,7 @@ def status():
         say(u"最近一次按文件（含指纹比对）：")
         drift = 0
         for f, r in sorted(last_by_file.items()):
-            full = os.path.join(ROOT, *f.split("/"))
+            full = os.path.join(LEDGER, *f.split("/"))
             cur = sha12(full) if os.path.exists(full) else u"（文件已不存在）"
             same = (cur == r.get("sha12"))
             if not same:
@@ -280,7 +287,7 @@ def status():
             say(u"结论：所有已记录文件都与日志指纹一致，写入可追溯到具体窗口。")
     # 现存锁文件
     locks = []
-    for base, dirs, files in os.walk(ROOT):
+    for base, dirs, files in os.walk(LEDGER):
         dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
         for fn in files:
             if fn.endswith(".lock"):
@@ -342,6 +349,11 @@ def run_selftest():
 
 
 def main():
+    global LEDGER
+    _led = arg("--ledger")
+    if _led:
+        LEDGER = os.path.abspath(_led)
+
     if "--rules" in sys.argv:
         say(u"=== 共享层写入器 %s 规则清单 ===" % VERSION)
         for k, v in RULES:
@@ -358,7 +370,7 @@ def main():
     if not rel:
         say(u"缺 --file。用法见文件头，或跑 --rules。")
         return 3
-    target = rel if os.path.isabs(rel) else os.path.join(ROOT, *rel.replace("\\", "/").split("/"))
+    target = rel if os.path.isabs(rel) else os.path.join(LEDGER, *rel.replace("\\", "/").split("/"))
 
     if "--read" in sys.argv:
         return do_read(target)
