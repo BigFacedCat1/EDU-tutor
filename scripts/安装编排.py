@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装编排（installer / orchestrator）
-VERSION: R2（R2.8.1，2026-12-15）
+VERSION: R6（R2.9.2，2026-12-15；外部评审 P1-4：Linux 独立部署、显式参数、--check-deploy）
 用途：把「装一个能用的家教系统」变成一条命令、一条流水线。六步固定顺序：
   S1 环境检测 → S2 监护人授权门 → S3 一次建齐包外文件 → S4 数据目录与加密体检
   → S5 装后自检 → S6 出 T1–T5 真机验收待办单
@@ -28,7 +28,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R5"
+VERSION = "R6"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -112,15 +112,18 @@ def inst_candidates():
     out.append(os.path.join(up, "AppData", "Local", "DoubaoWork", "skills", "edu-tutor"))
     return out
 
-def auto_inst():
-    for c in inst_candidates():
-        if os.path.isdir(c):
-            return c
-    return inst_candidates()[0]
-
 def inside_skill_dir(p):
-    """台账是否落在技能目录里。先按候选路径判，再按路径特征兜底——
-    自动推导认不出这台机器时，仍不许把台账建在技能目录里。"""
+    """台账是否落在技能目录里。先按当前技能目录 INST 直接判，再按候选路径与
+    路径特征兜底——自动推导认不出这台机器时，仍不许把台账建在技能目录里。"""
+    # 最本质判据：当前技能目录就是 INST，台账落在它下面即违规，
+    # 不管 INST 是正式安装目录还是开发仓库、路径里有没有固定特征段。
+    try:
+        ip = os.path.abspath(INST).lower().rstrip("\\/")
+        pp = os.path.abspath(p).lower().rstrip("\\/")
+        if pp == ip or pp.startswith(ip + os.sep):
+            return INST
+    except Exception:
+        pass
     low = os.path.abspath(p).lower()
     for c in inst_candidates():
         if os.path.abspath(c).lower() in low:
@@ -144,8 +147,12 @@ def skill_version():
     except Exception:
         return u"unknown"
 
+IS_WINDOWS = (os.name == "nt")
 LE_LEDGER = arg("--ledger", u"")
-INST = arg("--inst", auto_inst())
+# 技能目录默认按脚本位置推导（ROOT），两个平台都对；显式 --inst 才覆盖。
+# 不再默认 auto_inst()：那套候选路径全是 Windows 形态（USERPROFILE/AppData/...），
+# Linux 上 USERPROFILE 不存在，会拼出一个根本不存在的假路径，P1-4 要堵的就是这个。
+INST = arg("--inst", ROOT)
 
 def state_path():
     base = LE_LEDGER or os.path.join(os.environ.get("LOCALAPPDATA") or ROOT, u"edu-tutor")
@@ -368,6 +375,41 @@ STEP_ORDER = [
     ("S6", u"T1–T5 验收待办单", s6_acceptance),
 ]
 
+def explicit(name):
+    return name in sys.argv
+
+def check_deploy():
+    """最小部署核对（P1-4）。Windows 与 Linux 各自必须显式确认的参数，一次列清。
+    Linux 没显式 --ledger 直接判失败：禁止靠 Windows 环境变量猜路径。"""
+    problems = []
+    say(u"=== 最小部署核对（平台：%s）===" % (u"Windows" if IS_WINDOWS else u"Linux/类Unix"))
+    say(u"  Python：%s" % sys.version.split()[0])
+    inst_ok = os.path.isdir(INST)
+    say(u"  技能目录 --inst：%s（%s）" % (INST, u"存在" if inst_ok else u"不存在"))
+    if not inst_ok:
+        problems.append(u"技能目录不存在")
+    if LE_LEDGER:
+        say(u"  台账目录 --ledger：%s" % os.path.abspath(LE_LEDGER))
+        if inside_skill_dir(LE_LEDGER):
+            problems.append(u"台账落在技能目录内")
+    else:
+        say(u"  台账目录 --ledger：（未指定）")
+    # 平台守卫：Linux 必须显式传两个参数，不许猜
+    if not IS_WINDOWS:
+        if not explicit("--inst"):
+            problems.append(u"Linux 必须显式传 --inst（脚本位置推导仅作兜底，不作正式部署依据）")
+        if not explicit("--ledger"):
+            problems.append(u"Linux 必须显式传 --ledger，禁止靠环境变量猜台账路径")
+    if problems:
+        say(u"")
+        say(u"[部署核对未过] %d 项：" % len(problems))
+        for x in problems:
+            say(u"  ✗ " + x)
+        return 2
+    say(u"")
+    say(u"部署核对通过：路径全部显式可核，可继续安装编排。")
+    return 0
+
 def do_rules():
     print(u"=== 安装编排 %s · 规则清单 ===" % VERSION)
     for i, t in enumerate([
@@ -382,6 +424,8 @@ def do_rules():
         u"R09 真机验收必须真机由人做：S6 调 真机验收.py 生成十项验收单，没证据不能判过，不冒充验收。",
         u"R10 所有路径自动推导（按脚本位置与客户端四代目录），不写死任何一台机器。",
         u"R11 实例身份卡随包外文件一次建齐：实例 ID 唯一且不许改，路径不符即阻断写入。",
+        u"R12 技能目录默认按脚本位置推导（ROOT），不依赖 USERPROFILE；Linux 必须显式 --inst/--ledger，"
+        u"禁止静默猜 Windows 路径，--check-deploy 出最小部署核对。",
     ], 1):
         print(u"  " + t)
     return 0
@@ -438,6 +482,14 @@ def main():
         return do_rules()
     if flag("--selftest"):
         return do_selftest()
+    if flag("--check-deploy"):
+        return check_deploy()
+
+    # 平台守卫（P1-4）：Linux 上不许空着 --ledger 跑，禁止靠 Windows 环境变量猜路径。
+    if (not IS_WINDOWS) and not LE_LEDGER:
+        say(u"✗ Linux/类Unix 部署必须显式传 --ledger 和 --inst，不做静默路径猜测。")
+        say(u"  先跑 --check-deploy 看参数，再按显式路径执行。")
+        return 3
 
     # 位置硬检查放在最前面：连进度文件都不许先建。
     # 台账落在技能目录里，下次覆盖升级会连错题和成绩一起冲掉——这件事不看进度、不可跳过，

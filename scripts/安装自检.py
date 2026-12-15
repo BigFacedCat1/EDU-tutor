@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R23（R2.8.1，2026-12-15）
+VERSION: R27（R2.9.2，2026-12-15；P1-4/P1-5 新增 ㊽）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R26"
+VERSION = "R27"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1076,6 +1076,38 @@ else:
 add(u"㊼", u"隐私权限验收脚本可跑", not _m47,
     u"脚本在且自测通过" if not _m47
     else (u"缺：" + u"；".join(_m47)))
+
+# ---------- ㊽ 备份 manifest/加密 与 Linux 独立部署防退化（P1-4/P1-5，R2.9.2）----------
+_m48 = []
+_bk = os.path.join(ROOT, "scripts", u"备份.py")
+_orch = os.path.join(ROOT, "scripts", u"安装编排.py")
+_bks = rd(_bk) if os.path.exists(_bk) else u""
+_ors = rd(_orch) if os.path.exists(_orch) else u""
+for _kw, _txt, _label in (
+    (u"MANIFEST_NAME", _bks, u"备份缺 manifest 常量"),
+    (u"verify_zip_against_manifest", _bks, u"备份缺回读核对"),
+    (u"setencryption", _bks, u"备份缺 AES 加密"),
+    (u"DISASTER_MEDIA", _bks, u"备份缺介质类型判定"),
+    (u"check_deploy", _ors, u"编排缺部署核对"),
+    (u"IS_WINDOWS", _ors, u"编排缺平台分支"),
+):
+    if _kw not in _txt:
+        _m48.append(_label)
+# 旧的危险默认路径猜测必须已移除（P1-4 核心）
+if (u'arg("--inst", auto_inst())' in _ors) or (u"def auto_inst" in _ors):
+    _m48.append(u"编排仍在靠 auto_inst 猜路径")
+# 备份自测真能跑通，证明 manifest/哈希不是摆设
+if not _m48:
+    try:
+        _r48 = subprocess.run([sys.executable, _bk, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        if _r48.returncode != 0:
+            _m48.append(u"备份自测不通（退码 %d）" % _r48.returncode)
+    except Exception as _e48:
+        _m48.append(u"备份自测跑不起来：%s" % _e48)
+add(u"㊽", u"备份清单加密与跨平台部署（P1-4/P1-5）", not _m48,
+    u"manifest/加密/平台守卫齐且自测通过" if not _m48
+    else u"；".join(_m48))
 
 p = f = k = 0
 for no, name, st, detail in R:
