@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装编排（installer / orchestrator）
-VERSION: R1（R2.8.0，2026-12-15）
+VERSION: R2（R2.8.1，2026-12-15）
 用途：把「装一个能用的家教系统」变成一条命令、一条流水线。六步固定顺序：
   S1 环境检测 → S2 监护人授权门 → S3 一次建齐包外文件 → S4 数据目录与加密体检
   → S5 装后自检 → S6 出 T1–T5 真机验收待办单
@@ -28,7 +28,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R1"
+VERSION = "R2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
@@ -93,18 +93,39 @@ def rd(p):
         return f.read()
 
 # ---------- 目录定位（全部自动推导，不写死任何一台机器）----------
-def auto_inst():
+def inst_candidates():
+    """客户端可能装技能的几个位置。写在这里一次，路径判断与显示都引用它。
+    注意必须带 AppData\\Local：漏了这一段会拼出一个不存在的路径，
+    于是「台账在技能目录里」这个判断永远为假——该拦的拦不住。"""
     up = os.environ.get("USERPROFILE") or os.path.expanduser("~")
-    cands = []
+    out = []
     for base in ("DoubaoWork", "Doubao"):
         for mid in (".doubaowork", ".doubao"):
-            cands.append(os.path.join(up, base, "User Data", "Default", mid,
-                                      "agent_mode", "workspace", ".user_skills", "edu-tutor"))
-    cands.append(os.path.join(up, "DoubaoWork", "skills", "edu-tutor"))
-    for c in cands:
+            out.append(os.path.join(up, "AppData", "Local", base, "User Data", "Default", mid,
+                                    "agent_mode", "workspace", ".user_skills", "edu-tutor"))
+    out.append(os.path.join(up, "DoubaoWork", "skills", "edu-tutor"))
+    out.append(os.path.join(up, "AppData", "Local", "DoubaoWork", "skills", "edu-tutor"))
+    return out
+
+def auto_inst():
+    for c in inst_candidates():
         if os.path.isdir(c):
             return c
-    return cands[0]
+    return inst_candidates()[0]
+
+def inside_skill_dir(p):
+    """台账是否落在技能目录里。先按候选路径判，再按路径特征兜底——
+    自动推导认不出这台机器时，仍不许把台账建在技能目录里。"""
+    low = os.path.abspath(p).lower()
+    for c in inst_candidates():
+        if os.path.abspath(c).lower() in low:
+            return c
+    for seg in (os.sep + u".user_skills", os.sep + u"user_skills",
+                os.sep + u"agent_mode" + os.sep + u"workspace",
+                os.sep + u"skills" + os.sep + u"edu-tutor"):
+        if seg.lower() in low:
+            return seg
+    return u""
 
 def skill_version():
     vp = os.path.join(HERE, u"版本.py")
@@ -215,8 +236,9 @@ def s3_pack():
         return False, u"没给台账目录：先定一个包外目录（不许放在技能文件夹里），再跑 --init-ledger"
     led = os.path.abspath(LE_LEDGER)
     # 硬边界：台账不能落在技能目录里，否则覆盖升级连数据一起冲掉
-    if os.path.abspath(INST).lower() in led.lower():
-        return False, u"台账目录在技能目录里面（%s）：先换到技能文件夹外面" % led
+    _bad = inside_skill_dir(led)
+    if _bad:
+        return False, u"台账目录落在技能目录里（%s）：先换到技能文件夹外面，否则下次升级会把数据冲掉" % _bad
     made, kept = [], []
     for d in PACK_DIRS:
         p = os.path.join(led, d.replace(u"/", os.sep))
@@ -359,6 +381,18 @@ def main():
         return do_rules()
     if flag("--selftest"):
         return do_selftest()
+
+    # 位置硬检查放在最前面：连进度文件都不许先建。
+    # 台账落在技能目录里，下次覆盖升级会连错题和成绩一起冲掉——这件事不看进度、不可跳过，
+    # 也不能「先把目录和进度文件建出来再拦」，那样等于先弄脏再报警。
+    if LE_LEDGER:
+        _bad0 = inside_skill_dir(LE_LEDGER)
+        if _bad0:
+            say(u"")
+            say(u"✗ 台账目录落在技能目录里（%s）" % _bad0)
+            say(u"  这条不看进度、不可跳过：换到一个技能文件夹之外的位置再跑。")
+            say(u"  本次没有创建任何文件。")
+            return 2
 
     st = load_state()
     cur = skill_version()

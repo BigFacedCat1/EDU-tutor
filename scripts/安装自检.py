@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R22（R2.8.0，2026-12-15）
+VERSION: R23（R2.8.1，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R22"
+VERSION = "R23"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -32,20 +32,25 @@ def _auto_root():
 
 ROOT = arg("--root", _auto_root())
 
-# 已安装目录：同样不写死。按四代客户端路径 + 自定义 skills 目录依次找，取第一个存在的；
-# 一个都没有时返回第一个候选（让后续检查如实报「没装」，而不是报路径不存在）。
-def _auto_inst():
+# 已安装目录：同样不写死。按四代客户端路径 + 自定义 skills 目录依次找，取第一个存在的。
+# 这里必须带 AppData\Local——漏了这一段会拼出不存在的老路径，后续所有「已安装目录」检查
+# 都会静默对着一个空目录跑，等于没查。
+def _inst_cands():
     up = os.environ.get("USERPROFILE") or os.path.expanduser("~")
     cands = []
     for base in ("DoubaoWork", "Doubao"):
         for mid in (".doubaowork", ".doubao"):
-            cands.append(os.path.join(up, base, "User Data", "Default", mid,
+            cands.append(os.path.join(up, "AppData", "Local", base, "User Data", "Default", mid,
                                       "agent_mode", "workspace", ".user_skills", "edu-tutor"))
     cands.append(os.path.join(up, "DoubaoWork", "skills", "edu-tutor"))
-    for c in cands:
+    cands.append(os.path.join(up, "AppData", "Local", "DoubaoWork", "skills", "edu-tutor"))
+    return cands
+
+def _auto_inst():
+    for c in _inst_cands():
         if os.path.isdir(c):
             return c
-    return cands[0]
+    return _inst_cands()[0]
 
 INST = arg("--inst", _auto_inst())
 
@@ -935,6 +940,7 @@ for _p43, _n43 in ((_bk43, u"备份.py"), (_dx43, u"数据到期扫描.py")):
 # 演练与备份的时效：只在有台账的机器上判（开发机不跑流程，不该长红）
 _has43 = bool(LED and os.path.isdir(LED))
 _days43 = u""
+_hint43 = u""
 if _has43 and not _m43:
     _bkrep = None
     _bt43 = 0
@@ -945,15 +951,20 @@ if _has43 and not _m43:
                 if os.path.getmtime(_p43b) > _bt43:
                     _bkrep, _bt43 = _p43b, os.path.getmtime(_p43b)
     if not _bkrep:
-        _m43.append(u"从没备份过：跑 python scripts\\备份.py --backup --to \"〈另一块盘〉\"")
+        # 新装的机器还没备份，这是正常顺序（备份是装完之后才做的事）。
+        # 这里若判 FAIL，就会出现「装得完全正确、却被一个还没到时候的要求判失败」，
+        # 而那正是最容易被「改报告/改规则」糊过去的地方——所以给 SKIP + 提示，不判失败。
+        _hint43 = u"本机还没备份过：装完后跑 python scripts\\备份.py --backup --to \"〈另一块盘〉\""
     else:
         _age43 = _time39.time() - _bt43
         _days43 = u"上次备份 %.0f 天前" % (_age43 / 86400.0)
         if _age43 > 90:
             _m43.append(u"备份已超过 90 天：该再做一次，并顺带做一次恢复演练")
 add(u"㊸", u"备份演练与数据到期（P1/P2）", not _m43,
-    (u"两个脚本在、%s" % _days43 if not _m43 else (u"缺：" + u"；".join(_m43[:3]))),
-    skip=(not _has43 and not _m43))
+    ((u"两个脚本在、%s" % _days43) if not _m43 else (u"缺：" + u"；".join(_m43[:3]))),
+    skip=(not _m43 and not _days43))
+if _hint43 and not _m43 and not _days43:
+    R[-1] = (R[-1][0], R[-1][1], R[-1][2], _hint43)
 
 p = f = k = 0
 for no, name, st, detail in R:
@@ -982,7 +993,10 @@ if "--report" in sys.argv:
         if _a == "--report" and _i + 1 < len(sys.argv) and not sys.argv[_i + 1].startswith("-"):
             _rp = sys.argv[_i + 1]
     if not _rp:
-        _out_dir = os.path.join(os.path.dirname(INST.rstrip("\\/")), u"安装报告")
+        # 报告属于「这台机器的记录」，必须落在包外台账里；落在技能目录旁边会在下次
+        # 覆盖升级时被当成包内文件处理（或被清掉），家长回头找不到上次的报告。
+        _out_dir = os.path.join(os.path.abspath(LED), u"安装报告") if (LED and os.path.isdir(LED)) \
+            else os.path.join(os.path.dirname(INST.rstrip("\\/")), u"安装报告")
         try:
             os.makedirs(_out_dir)
         except Exception:
@@ -1030,3 +1044,8 @@ hidden = [r for r in R if r[2] == "FAIL"]
 if hidden:
     print(u"先修这几项再往下：")
     for no, name, st, detail in hidden: print(u"  - " + name + u"：" + detail)
+
+# 退出码必须反映结论。R2.8.0 之前这里没有 exit：正常跑永远返回 0，
+# 于是「安装编排」拿 returncode 判断 S5，永远判通过——阻断在自检这一步是空的。
+# 有不合格就必须让调用方看得见（0 全过｜2 有不合格），否则「失败了却报成功」。
+sys.exit(0 if f == 0 else 2)
