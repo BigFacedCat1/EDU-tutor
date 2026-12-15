@@ -43,6 +43,10 @@ def add(no, name, ok, detail, skip=False):
 VERPY = os.path.join(ROOT, "scripts", u"版本.py")
 
 def load_versions():
+    # 回环开关：版本源为了数项数会调本文件，本文件此时不许再回调查版本源，
+    # 否则两个脚本互相调用直到死锁。只影响「数项数」这一次，正常跑照旧。
+    if os.environ.get("EDU_NO_VERSIONS") == "1":
+        return {}
     try:
         r = subprocess.run([sys.executable, VERPY, "--json"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace")
@@ -664,14 +668,117 @@ _d35_ok = (u"冷区三件齐" if not miss35 else u"缺：" + u"；".join(miss35[
 add(u"㉟", u"唯一版本源（第 48 条）", not miss35,
     (u"文档、脚本、自检同引用 %s，无版本倒退" % (SKILL_CONST or u"版本源")) if not miss35 else _d35_ok)
 
-print(u"=== edu-tutor 安装自检 %s ===" % VERSION)
+# ㊱ 唯一自检数量与唯一升级流程（第 48 条 V7／V8）
+miss36 = []
+if not VS:
+    miss36.append(u"读不到版本源，无法核对自检数量与升级流程")
+else:
+    for _i in (VS.get("issues") or []):
+        if (u"项" in _i) or (u"升级流程" in _i) or (u"文档核对" in _i):
+            miss36.append(_i)
+_updoc = os.path.join(ROOT, u"安装与升级指令.md")
+if not os.path.exists(_updoc):
+    miss36.append(u"缺 安装与升级指令.md（唯一升级流程权威）")
+elif u"唯一" not in rd(_updoc)[:3000]:
+    miss36.append(u"安装与升级指令.md 开头未声明自己是唯一升级流程权威")
+if u"V7" not in _sk36 or u"V8" not in _sk36:
+    miss36.append(u"SKILL 缺第 48 条 V7／V8 口径（自检数量唯一、升级流程唯一）")
+add(u"㊱", u"唯一数量与流程（第48条）", not miss36,
+    (u"自检项数只由脚本输出、升级流程只由安装指令定义") if not miss36
+    else u"缺：" + u"；".join(miss36[:3]))
+
+# ㊲ 两个正式版本（第 49 条）：轻量版/完整版的边界必须在规则与安装指令里说清
+miss37 = []
+for _k in (u"49.", u"轻量版", u"完整版", u"不承诺自动"):
+    if _k not in _sk36:
+        miss37.append(u"SKILL 缺第 49 条要素「%s」" % _k)
+_updoc2 = rd(os.path.join(ROOT, u"安装与升级指令.md"))
+for _k in (u"轻量版", u"完整版", u"环境检测", u"回滚包"):
+    if _k not in _updoc2:
+        miss37.append(u"安装指令缺两版口径「%s」" % _k)
+_envpy = os.path.join(ROOT, "scripts", u"环境检测.py")
+if not os.path.exists(_envpy):
+    miss37.append(u"缺 scripts/环境检测.py（完整版必备）")
+else:
+    _ok_e, _d_e = script_ok(u"环境检测")
+    if not _ok_e:
+        miss37.append(_d_e)
+# 轻量版合法存在的前提：规则里必须写清「没有 scripts 时降级」，不许假装有能力
+if u"没有 `scripts\\安装自检.py`：有＝完整版" not in _sk36 and u"有＝完整版" not in _sk36:
+    miss37.append(u"SKILL 未写清如何判断自己是哪版（看有没有 scripts）")
+add(u"㊲", u"两个正式版本（第49条）", not miss37,
+    (u"轻量版/完整版边界齐、环境检测在、降级口径明确") if not miss37
+    else u"缺：" + u"；".join(miss37[:3]))
+
 p = f = k = 0
 for no, name, st, detail in R:
-    print(u"%s %-16s %-4s %s" % (no, name, st, detail))
     if st == "PASS": p += 1
     elif st == "FAIL": f += 1
     else: k += 1
+
+# 项数以本脚本为准：文档一律引用这里，不许自己写「33 项」这类数字
+if ("--count" in sys.argv) or ("--json" in sys.argv):
+    print(json.dumps({"version": VERSION, "total": len(R), "pass": p,
+                      "fail": f, "skip": k,
+                      "items": [{"no": n, "name": nm, "status": st} for n, nm, st, _ in R]},
+                     ensure_ascii=False, sort_keys=True))
+    sys.exit(0 if f == 0 else 2)
+
+print(u"=== edu-tutor 安装自检 %s（共 %d 项）===" % (VERSION, len(R)))
+for no, name, st, detail in R:
+    print(u"%s %-16s %-4s %s" % (no, name, st, detail))
 print(u"-" * 56)
+
+# 安装报告：把这次的逐项结果落成一份带时间戳的文件，家长可留存、可发人
+if "--report" in sys.argv:
+    import datetime
+    _rp = u""
+    for _i, _a in enumerate(sys.argv):
+        if _a == "--report" and _i + 1 < len(sys.argv) and not sys.argv[_i + 1].startswith("-"):
+            _rp = sys.argv[_i + 1]
+    if not _rp:
+        _out_dir = os.path.join(os.path.dirname(INST.rstrip("\\/")), u"安装报告")
+        try:
+            os.makedirs(_out_dir)
+        except Exception:
+            pass
+        _rp = os.path.join(_out_dir, u"安装报告-%s.md"
+                           % datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+    _now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _lines = []
+    _lines.append(u"# edu-tutor 安装报告")
+    _lines.append(u"")
+    _lines.append(u"- 生成时间：%s" % _now)
+    _lines.append(u"- 自检脚本版本：%s" % VERSION)
+    _lines.append(u"- 技能版本：%s" % (SKILL_CONST or u"（读不到版本源）"))
+    _lines.append(u"- 检查目录：%s" % ROOT)
+    _lines.append(u"- 已安装目录：%s" % INST)
+    _lines.append(u"- 结论：过 %d 项，不合格 %d 项，跳过 %d 项（共 %d 项）"
+                  % (p, f, k, len(R)))
+    _lines.append(u"")
+    _lines.append(u"| 项 | 名称 | 状态 | 说明 |")
+    _lines.append(u"|---|---|---|---|")
+    for no, name, st, detail in R:
+        _lines.append(u"| %s | %s | %s | %s |" % (no, name, st, detail.replace(u"|", u"／")))
+    _lines.append(u"")
+    if f:
+        _lines.append(u"## 下一步")
+        _lines.append(u"")
+        _lines.append(u"有 %d 项不合格，按上表 FAIL 行的「说明」逐项修，修完重跑本脚本。"
+                      u"修不动就把本报告整份发出去，不要只说「装好了」。"
+                      u"其中「版本低于基线」一律是升级脚本，不许把版本号改回旧值（第 48 条）。" % f)
+    else:
+        _lines.append(u"## 下一步")
+        _lines.append(u"")
+        _lines.append(u"全部合格。下一步照《安装与升级指令.md》做五项实测"
+                      u"（文件写入读回／表格写入回读／定时真触发／越权被拒／冲突不覆盖），"
+                      u"实测无证据仍不算装好。")
+    try:
+        with io.open(_rp, "w", encoding="utf-8", newline="\n") as _f:
+            _f.write(u"\n".join(_lines))
+        print(u"安装报告已生成：%s" % _rp)
+    except Exception as _e:
+        print(u"安装报告写入失败：%s" % str(_e)[:80])
 print(u"结论：过 %d 项，不合格 %d 项，需人工/换机补测 %d 项" % (p, f, k))
 print(u"脚本查不了的（必须在真机由人做）：T3 定时真触发、T4 只读窗拒写、T5 冲突不覆盖")
 hidden = [r for r in R if r[2] == "FAIL"]

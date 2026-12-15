@@ -31,7 +31,7 @@ VERSION: R1
 
 退出码：0 一致／2 有冲突／4 读不到必要文件
 """
-import io, os, re, sys, json
+import io, os, re, sys, json, subprocess
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -43,7 +43,7 @@ VERSION = "R1"
 # ================================================================
 # 唯一版本源：升版只改这里，别处不许再写死版本号
 # ================================================================
-SKILL_VERSION = "R2.6.38"
+SKILL_VERSION = "R2.7.0"
 WORKFLOW_VERSION = "V2.1.3"
 
 # 各脚本"最低可接受版本"。只作下限用：脚本自己升到更高版本一律判合格。
@@ -52,6 +52,7 @@ SCRIPT_BASELINE = {
     u"覆盖升级": "R15",
     u"定时体检": "R2",
     u"版本归档": "R2",
+    u"环境检测": "R1",
     u"待办扫描": "R1",
     u"播报整理": "R2",
     u"编号迁移": "R1",
@@ -71,7 +72,22 @@ RULES = [
     ("V4", "历史不可篡改：archive/版本沿革.md 出现过的最高版本是下限，当前低于它即不合格"),
     ("V5", "文件名里的版本是历史命名，不代表内容版本；内容由本文件校验，不改名以免断链"),
     ("V6", "基线表必须覆盖 scripts 下每个脚本；新增脚本漏登记即不合格，防止无人校验"),
+    ("V7", "自检项数以安装自检.py 输出为准：文档不许写死「33 项」这类数字，要引用脚本"),
+    ("V8", "升级流程只在《安装与升级指令.md》定义一次，别处一律指向它，不重复写步骤"),
 ]
+
+# 唯一升级流程的权威文件（别的文件只许指向它）
+UPGRADE_DOC = u"安装与升级指令.md"
+
+# 自检项数的一致性：文档里若出现「NN 项自检／自检 NN 项」，必须等于脚本实际项数
+COUNT_PATTERNS = [
+    r"(\d+)\s*项自检",
+    r"自检\s*(\d+)\s*项",
+    r"跑完\s*(\d+)\s*项",
+    r"(\d+)\s*项过",
+]
+# 写死「XX 项文档核对」一律不许：中文数字没法与真实项数自动比对，必然漂移
+DOCCOUNT_PATTERN = r"([一二三四五六七八九十百]+|\d+)\s*项文档核对"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -137,6 +153,36 @@ def history_max():
     return (vs[-1] if vs else ""), vs
 
 
+def selfcheck_count():
+    """跑安装自检 --count 拿权威项数。项数只由脚本说了算，文档不许自己编。"""
+    p = os.path.join(HERE, u"安装自检.py")
+    if not os.path.exists(p):
+        return 0
+    try:
+        # 关键：带回环开关，禁止自检反过来再调本文件，否则两边互相调用直到死锁
+        env = dict(os.environ)
+        env["EDU_NO_VERSIONS"] = "1"
+        r = subprocess.run([sys.executable, p, "--count"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", env=env, timeout=60)
+        for ln in (r.stdout or "").split("\n"):
+            if ln.strip().startswith("{"):
+                return int(json.loads(ln.strip()).get("total") or 0)
+    except Exception:
+        pass
+    return 0
+
+
+# 活跃文档（不含冷区与 .git）：自检数字、升级流程都在这几份里
+ACTIVE_DOCS = [
+    "README.md",
+    "SKILL.md",
+    u"安装与升级指令.md",
+    u"assets/升级指南-数据不丢.md",
+    u"assets/换设备迁移清单.md",
+    u"assets/启动口令与定时任务话术.md",
+]
+
+
 def check():
     issues = []
     warn = []
@@ -191,6 +237,46 @@ def check():
     elif cmpver(SKILL_VERSION, hmax) < 0:
         issues.append(u"版本倒退：当前 %s 低于版本沿革里的历史最高 %s —— "
                       u"发布过的版本不许假装没发生（V4）" % (SKILL_VERSION, hmax))
+
+    # V7：自检项数唯一。文档里出现的「NN 项自检」必须等于脚本实际项数
+    n_real = selfcheck_count()
+    if n_real:
+        for rel in ACTIVE_DOCS:
+            t = rd(os.path.join(ROOT, *rel.split("/")))
+            if not t:
+                continue
+            for pat in COUNT_PATTERNS:
+                for m in re.finditer(pat, t):
+                    got = int(m.group(1))
+                    if got != n_real:
+                        issues.append(u"%s 写「%s」，自检实际 %d 项 —— 项数以脚本为准（V7）"
+                                      % (rel, m.group(0), n_real))
+    else:
+        warn.append(u"取不到安装自检项数，跳过数字一致性校验")
+
+    # V8：升级流程唯一。权威在《安装与升级指令.md》，别处出现完整步骤即视为分叉
+    up = rd(os.path.join(ROOT, UPGRADE_DOC))
+    if not up:
+        issues.append(u"缺 %s（唯一升级流程的权威文件）" % UPGRADE_DOC)
+    else:
+        for rel in ACTIVE_DOCS:
+            if rel == UPGRADE_DOC or rel.startswith("assets/"):
+                continue
+            t = rd(os.path.join(ROOT, *rel.split("/")))
+            if not t:
+                continue
+            if (u"解压技能包到" in t) and (u"安装与升级指令.md" not in t):
+                issues.append(u"%s 重复描述了升级步骤却未指向《%s》—— 升级流程只定义一次（V8）"
+                              % (rel, UPGRADE_DOC))
+
+    # V7 补充：写死「XX 项文档核对」一律报，中文数字无法自动核对，必然漂移
+    for rel in ACTIVE_DOCS:
+        t = rd(os.path.join(ROOT, *rel.split("/")))
+        if not t:
+            continue
+        for m in re.finditer(DOCCOUNT_PATTERN, t):
+            issues.append(u"%s 写死「%s」——核对项数以《%s》为准，不许写死（V7）"
+                          % (rel, m.group(0), UPGRADE_DOC))
 
     return {
         "ok": not issues,

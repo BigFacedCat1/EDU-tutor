@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R15（R2.6.38，2026-12-15）
+VERSION: R16（R2.7.0，2026-12-15）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -35,14 +35,14 @@ R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
 
 它不查什么：飞书表内的行、定时是否真触发、窗口是否真去办。
 """
-import io, os, sys, shutil, datetime, hashlib, re, subprocess, time, json
+import io, os, sys, shutil, datetime, hashlib, re, subprocess, time, json, zipfile
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
-VERSION = "R15"
+VERSION = "R16"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -78,6 +78,8 @@ RULES = [
     ("R30", "双模式输出：家长端默认只打印三板块回执，过程细节只进 LOG 与交接单；开发机加 --dev 打印全部过程用于核对落地，信息不丢、只是分场合显示"),
     ("R31", "R2.6.36 定时家长化：升级不自动建固定定时、不把时间改回写死值；定时只在体检判 query 旧时重建，重建只换 query 文本、schedule 沿用家长按第 46 条设定的时间；新装机器由家长装完发「设定推送时间」自行建五条"),
     ("R32", "覆盖完自动跑版本归档边界校验：调 scripts/版本归档.py --check --json，确认热区只留当前版本、历史在冷区 archive 且默认不主动读取；不合规写进警告与交接单，不让历史膨胀混进升级后的运行时"),
+    ("R33", "升级前必打回滚包：把已装技能目录整体压成 回滚包-<旧版本>-<时间>.zip（不含台账与教材 PDF），路径写进交接单；出事用 --rollback-pkg 一键退回整包。只回滚规则文件，不动台账与本地学情"),
+    ("R34", "覆盖完自动跑唯一版本源校验（scripts/版本.py --json）：版本不一致或倒退即写警告，不许把新包装成旧版、也不许把版本号改小让检查通过"),
 ]
 
 # ---------- 参数 ----------
@@ -92,6 +94,7 @@ REPO = arg("--repo", "")
 INST = arg("--inst", "")
 LEDGER = arg("--ledger", "")
 ROLLBACK = arg("--rollback", "")
+ROLLBACK_PKG = arg("--rollback-pkg", "")
 DRY = "--dry-run" in sys.argv
 FORCE_DOWN = "--force-downgrade" in sys.argv
 RULES_MODE = "--rules" in sys.argv
@@ -172,7 +175,7 @@ if RULES_MODE:
     print("=== 覆盖升级器 %s · 全部规则 ===" % VERSION)
     for no, r in RULES:
         print("%s  %s" % (no, r))
-    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑，家长端只打印三板块回执；加 --dev 开发模式，打印全部过程用于核对落地；加 --dry-run 只预演；--rollback <快照> 回滚本地学情。")
+    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑，家长端只打印三板块回执；加 --dev 开发模式，打印全部过程用于核对落地；加 --dry-run 只预演；--rollback <快照> 回滚本地学情；--rollback-pkg <回滚包.zip> 整包退回升级前的技能目录。")
     sys.exit(0)
 
 # ---------- 回滚 ----------
@@ -187,7 +190,44 @@ if ROLLBACK:
     dst = os.path.join(INST, "references", u"本地学情-S卷.md")
     shutil.copy2(src, dst)
     print("已回滚本地学情 → %s" % dst)
-    print("注意：只回滚了本地学情；规则文件未回滚（规则文件错了再覆盖一次旧包）")
+    print("注意：只回滚了本地学情；规则文件未回滚（规则文件错了用 --rollback-pkg 退回整包）")
+    sys.exit(0)
+
+# ---------- 整包回滚（R16：回滚包）----------
+if ROLLBACK_PKG:
+    if not INST:
+        print("整包回滚需要同时给 --inst（已安装目录）")
+        sys.exit(1)
+    if not os.path.exists(ROLLBACK_PKG):
+        print("回滚失败：找不到回滚包 —— %s" % ROLLBACK_PKG)
+        sys.exit(1)
+    if DRY:
+        say("=== 预演：会把回滚包解开覆盖到 %s ===" % INST)
+        say("回滚包：%s" % ROLLBACK_PKG)
+        sys.exit(0)
+    _n = 0
+    try:
+        with zipfile.ZipFile(ROLLBACK_PKG, "r") as _z:
+            for _m in _z.namelist():
+                if _m.endswith("/"):
+                    continue
+                _rel = _m
+                # 兼容包内多一层 edu-tutor/ 前缀
+                if _rel.startswith("edu-tutor/"):
+                    _rel = _rel[len("edu-tutor/"):]
+                _dst = os.path.join(INST, *_rel.split("/"))
+                _d = os.path.dirname(_dst)
+                if _d and not os.path.isdir(_d):
+                    os.makedirs(_d)
+                with _z.open(_m) as _s, open(_dst, "wb") as _o:
+                    _o.write(_s.read())
+                _n += 1
+    except Exception as _e:
+        print("整包回滚失败：%s" % str(_e)[:120])
+        sys.exit(1)
+    print("已整包回滚：%d 个文件 → %s" % (_n, INST))
+    print("回滚只还原技能规则文件；台账、本地学情不动（它们本就在包外或单独快照里）。")
+    print("回滚后建议再跑一次：python scripts\\安装自检.py，确认回到旧版且项项合格。")
     sys.exit(0)
 
 # ========== 第 0 步：取源包（R15） ==========
@@ -531,6 +571,45 @@ if not DRY:
     say("已备份   : %d 个文件（本地学情 + 台账文本；教材 PDF/照片不备份，因为升级不碰它们）" % snapped)
 else:
     say("快照位置 : %s（预演，不建）" % snap_root)
+
+# ---------- 2.5 回滚包（R16：把升级前的技能目录整体打包，出事一键退回） ----------
+rollback_zip = u""
+PRE_INST_VER = u""
+try:
+    _skp = os.path.join(INST, "SKILL.md")
+    if os.path.isfile(_skp):
+        with io.open(_skp, "r", encoding="utf-8") as _f:
+            _head = _f.read()[:3000]
+        _m = re.search(r"技能版本\**：\s*(R[0-9][0-9.]*)", _head)
+        PRE_INST_VER = _m.group(1) if _m else u""
+except Exception:
+    PRE_INST_VER = u""
+if os.path.isdir(INST):
+    rollback_zip = os.path.join(os.path.dirname(INST.rstrip("\\/")),
+                                u"回滚包-%s-%s.zip" % (PRE_INST_VER or u"旧版", snap_time()))
+    if DRY:
+        say("回滚包   : %s（预演，不建）" % rollback_zip)
+    else:
+        _cnt = 0
+        try:
+            with zipfile.ZipFile(rollback_zip, "w", zipfile.ZIP_DEFLATED) as _z:
+                for dp, dns, fns in os.walk(INST):
+                    dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith("_升级快照")]
+                    for fn in fns:
+                        _full = os.path.join(dp, fn)
+                        if os.path.splitext(fn)[1].lower() in SKIP_EXT:
+                            continue
+                        _rel = os.path.relpath(_full, INST).replace("\\", "/")
+                        _z.write(_full, u"edu-tutor/" + _rel)
+                        _cnt += 1
+            say("回滚包   : %s（%d 个文件）" % (rollback_zip, _cnt))
+            say("            出事回退：python scripts\\覆盖升级.py --rollback-pkg \"%s\" --inst \"%s\""
+                % (rollback_zip, INST))
+        except Exception as _e:
+            say("回滚包   : 没打成（%s），升级照常继续，但这次没有整包回退能力" % str(_e)[:60])
+            WARN.append(u"回滚包未生成：%s" % str(_e)[:60])
+else:
+    say("回滚包   : 跳过（还没有已装目录，属新装）")
 say("")
 
 # ---------- 3. 覆盖 ----------
@@ -1215,6 +1294,12 @@ body.append(u"生成时间：%s　预演：%s" % (datetime.datetime.now().strfti
 body.append(u"来源：%s%s" % (SRC_NOTE, (u" · commit `%s`" % SRC_TAG) if SRC_TAG else u""))
 body.append(u"已装目录：%s" % INST)
 body.append(u"快照位置：%s" % snap_root)
+if rollback_zip and os.path.exists(rollback_zip):
+    body.append(u"回滚包：%s" % rollback_zip)
+    body.append(u"回退命令：python scripts\\覆盖升级.py --rollback-pkg \"%s\" --inst \"%s\""
+                % (rollback_zip, INST))
+else:
+    body.append(u"回滚包：本次未生成（新装或不适用）；本地学情快照仍可用 --rollback 单独还原")
 body.append(u"")
 body.append(u"## 一、这次动了什么")
 body.append(u"")
