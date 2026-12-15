@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R13（R2.6.36，2026-12-15）
+VERSION: R14（R2.6.37，2026-12-15）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R13"
+VERSION = "R14"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -77,6 +77,7 @@ RULES = [
     ("R29", "官方品牌图（assets/brand 横幅与核心形象）虽在图片跳过扩展名内，但属包内文件，必须随版本覆盖；其他图片继续保护。修复旧版升级后横幅不更新、需手动补图的缺口"),
     ("R30", "双模式输出：家长端默认只打印三板块回执，过程细节只进 LOG 与交接单；开发机加 --dev 打印全部过程用于核对落地，信息不丢、只是分场合显示"),
     ("R31", "R2.6.36 定时家长化：升级不自动建固定定时、不把时间改回写死值；定时只在体检判 query 旧时重建，重建只换 query 文本、schedule 沿用家长按第 46 条设定的时间；新装机器由家长装完发「设定推送时间」自行建五条"),
+    ("R32", "覆盖完自动跑版本归档边界校验：调 scripts/版本归档.py --check --json，确认热区只留当前版本、历史在冷区 archive 且默认不主动读取；不合规写进警告与交接单，不让历史膨胀混进升级后的运行时"),
 ]
 
 # ---------- 参数 ----------
@@ -1150,6 +1151,28 @@ if TCHECK:
 else:
     say("[定时体检] 没跑成（不影响覆盖），交接单会写「未体检，请手动核对」")
 
+# ---------- 6.7 冷热边界校验（版本归档：热区只留当前版本，历史进冷区） ----------
+say("—— 第 6.7 步：冷热边界校验（版本归档机制）——")
+ACHECK = {}
+try:
+    _ap = os.path.join(SRC, "scripts", u"版本归档.py")
+    if os.path.isfile(_ap):
+        _r = subprocess.run([sys.executable, _ap, "--check", "--json"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        for _l in (_r.stdout or "").split("\n"):
+            if _l.strip().startswith("{"):
+                ACHECK = json.loads(_l.strip())
+except Exception:
+    ACHECK = {}
+if ACHECK:
+    if ACHECK.get("compliant"):
+        say("[版本归档] 冷热边界合规：热区只留当前版本，历史在冷区 archive，默认不主动读取")
+    else:
+        say("[版本归档] 边界不合规：%s" % u"；".join(ACHECK.get("issues") or []))
+        WARN.append(u"版本归档冷热边界不合规：" + u"；".join(ACHECK.get("issues") or []))
+else:
+    say("[版本归档] 没跑成（不影响覆盖），交接单会写「未校验」")
+
 # ---------- 7. 交接单 ----------
 say("—— 第 7 步：生成升级交接单 ——")
 todo = []
@@ -1264,6 +1287,9 @@ sc_line = (u"通过 " + (SC_PASS or u"") + u" 项" if not any(u"自检" in w for
 body.append(u"- 自检：%s" % sc_line)
 body.append(u"- 历史进度线索补标：%s" % (u"、".join(legacy_fix) or u"无"))
 body.append(u"- 待窗口 3 核的错题补填：%d 行（见日志原文，脚本不猜）" % len(legacy_hold))
+body.append(u"- 版本归档冷热边界：%s" % (
+    u"合规（热区只留当前版本，历史在冷区 archive，默认不主动读取）" if ACHECK.get("compliant")
+    else (u"不合规：" + u"；".join(ACHECK.get("issues") or []) if ACHECK else u"未校验")))
 sec = 6
 if WARN:
     body.append(u"")

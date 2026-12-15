@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R17（R2.6.36，2026-12-15）
+VERSION: R18（R2.6.37，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -371,7 +371,7 @@ NAMES = [u"大脸猫 AI 家教 · 今日学习", u"大脸猫 AI 家教 · 课堂
 miss_name = [n for n in NAMES if n not in s]
 bad23 = []
 for root_, dns, fns in os.walk(ROOT):
-    if ".git" in root_ or u"_升级快照" in root_ or u"_备用副本" in root_:
+    if ".git" in root_ or u"_升级快照" in root_ or u"_备用副本" in root_ or u"archive" in root_.split(os.sep):
         continue
     for fn in fns:
         if not (fn.endswith(".md") or fn.endswith(".py") or fn.endswith(".bat")):
@@ -559,7 +559,30 @@ if _bad_full:
 add(u"㉝", u"家长设定推送时间（R2.6.36）", not miss33,
     u"第46条与设定流程齐、提示词与完整规则无硬时间" if not miss33 else u"缺：" + u"；".join(miss33[:4]))
 
-print(u"=== edu-tutor 安装自检 R17 ===")
+# ㉞ 版本归档冷热边界（R2.6.36：热区只留当前版本，历史进冷区，默认不主动读取）
+miss34 = []
+_arch = os.path.join(ROOT, u"archive")
+for cf in (u"README.md", u"版本沿革.md", u"增长流水-历史.md"):
+    if not os.path.exists(os.path.join(_arch, cf)):
+        miss34.append(u"冷区缺 archive/%s" % cf)
+_arch_py = os.path.join(ROOT, "scripts", u"版本归档.py")
+if not os.path.exists(_arch_py):
+    miss34.append(u"缺 scripts/版本归档.py")
+elif 'VERSION = "R1"' not in rd(_arch_py):
+    miss34.append(u"版本归档.py 版本不是 R1")
+for k_ in (u"47.", u"归档旧版本", u"查看版本沿革", u"冷热分层"):
+    if k_ not in _sk36:
+        miss34.append(u"SKILL 缺第47条「%s」" % k_)
+_hotlog = rd(os.path.join(ROOT, "references", u"edu-tutor-log.md"))
+if u"增长流水-历史" not in _hotlog:
+    miss34.append(u"热区 log 缺冷区归档指针")
+for bad_ in (u"初始建包", u"R2.6.35 定防呆"):
+    if bad_ in _sk36:
+        miss34.append(u"热区 SKILL 残留历史串「%s」" % bad_)
+add(u"㉞", u"版本归档冷热边界（R2.6.36）", not miss34,
+    u"冷区三件齐、归档脚本与第47条在、热区无历史残留" if not miss34 else u"缺：" + u"；".join(miss34[:4]))
+
+print(u"=== edu-tutor 安装自检 R18 ===")
 p = f = k = 0
 for no, name, st, detail in R:
     print(u"%s %-16s %-4s %s" % (no, name, st, detail))
