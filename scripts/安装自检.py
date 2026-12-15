@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R19（R2.6.38，2026-12-15）
+VERSION: R20（R2.7.1，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -8,7 +8,7 @@ VERSION: R19（R2.6.38，2026-12-15）
 """
 import io, os, re, sys, hashlib, subprocess, json
 
-VERSION = "R19"
+VERSION = "R20"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -709,6 +709,44 @@ if u"没有 `scripts\\安装自检.py`：有＝完整版" not in _sk36 and u"有
 add(u"㊲", u"两个正式版本（第49条）", not miss37,
     (u"轻量版/完整版边界齐、环境检测在、降级口径明确") if not miss37
     else u"缺：" + u"；".join(miss37[:3]))
+
+# ㊳ 并发写隔离与标注在位（第 33 条）：单一写入器必须在，定性短语必须持续带着
+#    这一项防两件事：① 说「有锁」其实只有一张公告板；② 定性只写一次，后来的人又当成权限隔离。
+miss38 = []
+_P = u"协作约定，非技术隔离"
+_wpy = os.path.join(ROOT, "scripts", u"共享层写入.py")
+if not os.path.exists(_wpy):
+    miss38.append(u"缺 scripts/共享层写入.py（第 33 条的单一写入器）")
+else:
+    _wt = rd(_wpy)
+    for _k in (u"msvcrt", u"fcntl", u"os.replace", _P):
+        if _k not in _wt:
+            miss38.append(u"共享层写入.py 缺要素「%s」" % _k)
+_need38 = [
+    (u"SKILL.md", True),
+    (u"assets/六窗共享层与写权限.md", False),
+    (u"assets/启动口令与定时任务话术.md", False),
+    (u"assets/跨窗接口清单.md", False),
+    (u"references/V2.1.3-完整规则.md", False),
+    (u"assets/台账模板/_写入锁.md", False),
+]
+_hit38 = 0
+for _rel, _must in _need38:
+    _t = rd(os.path.join(ROOT, *_rel.split("/")))
+    if _P in _t:
+        _hit38 += 1
+    elif _must:
+        miss38.append(u"%s 未出现「%s」（必须带，不许只说「有锁」）" % (_rel, _P))
+if _hit38 < 4:
+    miss38.append(u"带定性的文件只有 %d 处（至少 4 处）——标注退化成了一次性" % _hit38)
+# 夸大表述：任何文件里出现「已加锁所以」这类断定安全的说法都要报
+for _rel, _ in _need38:
+    _t = rd(os.path.join(ROOT, *_rel.split("/")))
+    if u"已加锁所以" in _t and u"不许" not in _t:
+        miss38.append(u"%s 出现「已加锁所以」这类夸大表述" % _rel)
+add(u"㊳", u"并发写与标注（第33条）", not miss38,
+    (u"单一写入器在、定性短语 %d 处、无夸大表述" % _hit38) if not miss38
+    else u"缺：" + u"；".join(miss38[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:
