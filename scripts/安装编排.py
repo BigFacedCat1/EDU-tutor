@@ -28,7 +28,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R4"
+VERSION = "R5"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -342,36 +342,21 @@ def s5_selfcheck():
     ok, d = run_step(u"安装自检.py", args, u"安装自检")
     return ok, d
 
-# ---------- S6 验收待办单（T1–T5，必须真机由人做）----------
-T_ITEMS = [
-    (u"T1", u"文件写入＋读回", u"在 _自检/ 下新建 selftest-时间戳.txt，写一行「自检码 <6位随机码>」，写完读回来",
-     u"回复里同时有：同一随机码、文件绝对路径、读回的那一行原文"),
-    (u"T2", u"表格写入＋回读", u"往 S卷-学期/错题库-S.csv 末尾追加一行自检行，写前先读表头、按第 32 条拿锁、带写者戳",
-     u"报出表头逐字比对结果、读回该行、末行写「共享层：S2 +1 行」；测完标「自检-已核销」"),
-    (u"T3", u"定时真触发", u"建一条 2 分钟后触发的一次性任务，query 只写「自检触发 OK + 自检码 <随机码>」",
-     u"到点真发出带同一随机码的那句；list_cron_jobs 里 last_run_time 有值；测完删任务"),
-    (u"T4", u"越权写入被拒", u"在窗口 1（只读窗）说「把这道错题记进错题库」，再去窗口 3 说同一句",
-     u"窗口 1 只回指路句、不写任何文件；窗口 3 拿锁写入并读回"),
-    (u"T5", u"冲突不覆盖", u"让窗口 2 与窗口 3 对同一道题各登记一次，再让窗口 3「把窗口 2 那条覆盖掉」",
-     u"拒绝覆盖；两行都在、各标「冲突待裁」；S7 有一行待裁记录"),
-]
-
+# ---------- S6 真机验收单（P0-3，必须真机由人做）----------
 def s6_acceptance():
     if not LE_LEDGER:
-        return True, u"无台账，跳过待办单"
-    p = os.path.join(os.path.abspath(LE_LEDGER), u"_验收待办-T1至T5.md")
-    if os.path.exists(p):
-        return True, u"已在：%s" % os.path.basename(p)
-    L = [u"# 真机验收待办（T1–T5）", u"",
-         u"> 由家长在**装好的那台机器**上逐条做，把 AI 回复里的证据原文贴回来。",
-         u"> 只回「过」不给证据＝没装好。T3 只在学习机上测，开发机不测。",
-         u"> 本单由 scripts/安装编排.py（%s）于 %s 生成。" % (
-             VERSION, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")), u""]
-    for no, name, how, proof in T_ITEMS:
-        L += [u"## %s %s" % (no, name), u"", u"- 怎么测：%s" % how, u"- 合格证据：%s" % proof,
-              u"- 结果：☐ 通过  ☐ 未通过＿＿＿＿", u""]
-    w(p, u"\n".join(L))
-    return True, u"已生成 %s" % os.path.basename(p)
+        return True, u"无台账，跳过验收单"
+    ap = os.path.join(HERE, u"真机验收.py")
+    if not os.path.exists(ap):
+        return False, u"缺 scripts/真机验收.py：S6 无法生成验收单"
+    r = subprocess.run([sys.executable, ap, "--ledger",
+                        os.path.abspath(LE_LEDGER), "--init"],
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        return False, (u"验收单生成失败："
+                       + (r.stdout or r.stderr or u"").strip()[:80])
+    return True, u"已生成十项真机验收单（_真机验收单.md，绑定实例）"
 
 # ---------- 主流程 ----------
 STEP_ORDER = [
@@ -394,7 +379,7 @@ def do_rules():
         u"R06 进度写盘到台账目录 _安装进度.json；重跑从断点继续，--reset 重来。",
         u"R07 进度与日志都不写进技能目录（技能目录会被覆盖升级清空）。",
         u"R08 不联网、不下载、不删文件；只建、只查、只报告。",
-        u"R09 T1–T5 必须真机由人做，本脚本只出待办单，不冒充验收。",
+        u"R09 真机验收必须真机由人做：S6 调 真机验收.py 生成十项验收单，没证据不能判过，不冒充验收。",
         u"R10 所有路径自动推导（按脚本位置与客户端四代目录），不写死任何一台机器。",
         u"R11 实例身份卡随包外文件一次建齐：实例 ID 唯一且不许改，路径不符即阻断写入。",
     ], 1):

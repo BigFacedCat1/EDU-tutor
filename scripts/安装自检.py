@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R25"
+VERSION = "R26"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1037,17 +1037,27 @@ add(u"㊺", u"实例身份卡与写入前校验（P0-2）", not _m45,
     (u"身份门齐、回归 8/8、真台账 --check 通过" if not _m45
      else (u"缺：" + u"；".join(_m45[:3]))))
 
-# ---------- ㊻ 真机验收待办（R2.8.3 引用，R2.9.0 补实）----------
-# SKILL 第 53 条与 assets/真机验收-T1至T5.md 都引用了本项，原先自检里其实没有——
-# 文档指了一个不存在的编号。这里补实：验收清单文件要在、编排要会生成待办单。
+# ---------- ㊻ 真机验收单（P0-3，R2.9.1 改为十项证据制）----------
+# 要防「空口判过」：真机验收脚本齐、自测 6/6、编排 S6 调它生成绑定实例的十项验收单。
 _m46 = []
-_tacc = os.path.join(ROOT, "assets", u"真机验收-T1至T5.md")
+_tacc = os.path.join(ROOT, "scripts", u"真机验收.py")
 if not os.path.exists(_tacc):
-    _m46.append(u"缺 assets/真机验收-T1至T5.md：真机验收没有清单")
-if u"_验收待办-T1至T5.md" not in _torch:
-    _m46.append(u"编排不会生成 _验收待办-T1至T5.md：S6 缺验收待办")
-add(u"㊻", u"真机验收待办清单", not _m46,
-    u"验收清单在、编排 S6 会出待办单" if not _m46
+    _m46.append(u"缺 scripts/真机验收.py：没有十项证据验收单")
+else:
+    for _need in (u"compute_verdict", u"do_mark", u"render_sheet"):
+        if _need not in rd(_tacc):
+            _m46.append(u"真机验收缺 %s()" % _need)
+    try:
+        _r46 = subprocess.run([sys.executable, _tacc, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        if _r46.returncode != 0 or u"全部通过（6/6）" not in (_r46.stdout or u""):
+            _m46.append(u"真机验收自测未达 6/6（退码 %d）" % _r46.returncode)
+    except Exception as _e46:
+        _m46.append(u"跑不起来自测：%s" % _e46)
+if u"真机验收.py" not in _torch or u"_真机验收单" not in _torch:
+    _m46.append(u"编排 S6 未调真机验收生成 _真机验收单")
+add(u"㊻", u"真机验收十项证据单（P0-3）", not _m46,
+    u"脚本在、自测 6/6、编排 S6 出绑定实例的验收单" if not _m46
     else (u"缺：" + u"；".join(_m46)))
 
 # ---------- ㊼ 隐私权限验收脚本可跑（R2.8.3 引用，R2.9.0 补实）----------
@@ -1140,7 +1150,7 @@ if "--report" in sys.argv:
     except Exception as _e:
         print(u"安装报告写入失败：%s" % str(_e)[:80])
 print(u"结论：过 %d 项，不合格 %d 项，需人工/换机补测 %d 项" % (p, f, k))
-print(u"脚本查不了的（必须在真机由人做）：T3 定时真触发、T4 只读窗拒写、T5 冲突不覆盖")
+print(u"脚本查不了的（必须在真机由人做，见 真机验收.py 十项 E01–E10）：E06 定时真触发、E07 只读窗拒写、E08 冲突不覆盖")
 hidden = [r for r in R if r[2] == "FAIL"]
 if hidden:
     print(u"先修这几项再往下：")
