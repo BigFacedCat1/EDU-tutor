@@ -38,12 +38,12 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
 
 # ================================================================
 # 唯一版本源：升版只改这里，别处不许再写死版本号
 # ================================================================
-SKILL_VERSION = "R2.8.3"
+SKILL_VERSION = "R2.8.4"
 WORKFLOW_VERSION = "V2.1.3"
 
 # 各脚本"最低可接受版本"。只作下限用：脚本自己升到更高版本一律判合格。
@@ -158,7 +158,18 @@ def history_max():
     # 于是「历史最高」永远停在 R2.6.38，V4 从 R2.7.0 起就悄悄失效了——
     # 把版本号改回 R2.7.0，自检照样全绿，这正是本函数要防的那件事。
     # 判据必须跟着版本号形态走：R<主>.<次>[.<修订>]，不许写死某一段。
-    vs = re.findall(r"R[0-9]+\.[0-9]+(?:\.[0-9]+)?", t)
+    # R2.8.4 再修一处：原来扫的是整份文档，于是**正文里提到一个更高的版本号**
+    # （比如写说明时提到「原计划叫 R2.9.0」）就会被当成历史最高，
+    # 把当前版本判成「倒退」，装得完全正确也过不了自检。
+    # 历史只认表格行：以「| R…」开头的那一列，正文叙述一律不算数。
+    rows = [ln for ln in t.split("\n") if ln.lstrip().startswith("| R")]
+    vs = []
+    for ln in rows:
+        m = re.match(r"\s*\|\s*(R[0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*\|", ln)
+        if m:
+            vs.append(m.group(1))
+    if not vs:  # 表格形态变了也留一条兜底，免得整个判据静默失效
+        vs = re.findall(r"^\s*\|\s*(R[0-9]+\.[0-9]+(?:\.[0-9]+)?)", t, re.M)
     vs = sorted(set(vs), key=lambda x: vkey(x))
     return (vs[-1] if vs else ""), vs
 
@@ -322,7 +333,35 @@ def run_selftest():
     ok5 = (r["history_max"] == "" or cmpver(r["skill_version"], r["history_max"]) >= 0)
     print(u"案例5 不倒退于历史最高：%s（当前 %s / 历史 %s）"
           % (u"过" if ok5 else u"不合格", r["skill_version"], r["history_max"] or u"—"))
-    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
+
+    # 案例6（R2.8.4）：正文里提到一个更高版本号，不许被当成历史最高。
+    # 否则「写说明时提一句原计划的版本」就会把当前版本判成倒退——装对了也过不了。
+    global HISTORY
+    _old_h = HISTORY
+    _tmp = None
+    ok6 = False
+    try:
+        import tempfile
+        _fd, _tmp = tempfile.mkstemp(suffix=".md", text=True)
+        with os.fdopen(_fd, "w", encoding="utf-8") as _f:
+            _f.write(u"| R2.8.3 | 2026-12-15 | abc1234 | 表格里的真版本 |\n")
+            _f.write(u"\n正文提到：原计划叫 R2.9.0，实际只发布到 R2.8.3。\n")
+        HISTORY = _tmp
+        _hm, _all = history_max()
+        ok6 = (_hm == "R2.8.3")
+        _detail6 = u"%s（正文里的 R2.9.0 被正确排除）" % (_hm or u"—")
+    except Exception as _e:
+        _detail6 = u"跑不起来：%s" % _e
+    finally:
+        HISTORY = _old_h
+        if _tmp and os.path.exists(_tmp):
+            try:
+                os.remove(_tmp)
+            except Exception:
+                pass
+    print(u"案例6 正文提到更高版本不算历史：%s%s"
+          % (u"过" if ok6 else u"不合格", (u" " + _detail6) if ok6 else (u" " + _detail6)))
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6) else 1
 
 
 def main():
