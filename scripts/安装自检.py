@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R21（R2.7.2，2026-12-15）
+VERSION: R22（R2.8.0，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -8,7 +8,16 @@ VERSION: R21（R2.7.2，2026-12-15）
 """
 import io, os, re, sys, hashlib, subprocess, json
 
-VERSION = "R21"
+# Windows 默认编码（简体中文机器是 cp936/GBK）编不了 ㊳㊴ 这类符号，
+# 直接 print 会 UnicodeEncodeError 崩在最后一行——用户看到的是「自检跑不完」。
+# 所以先把输出流锁到 UTF-8：编码不正确就替换，绝不因为一个符号让整次自检失败。
+for _s in ("stdout", "stderr"):
+    try:
+        getattr(sys, _s).reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+VERSION = "R22"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -16,11 +25,29 @@ def arg(name, default):
             return sys.argv[i + 1]
     return default
 
-ROOT = arg("--root", r"C:\Users\华为\Doubao\chats\2026-12-02\new-chat\big-faced-cat")
-_INST_NEW = r"C:\Users\华为\AppData\Local\DoubaoWork\User Data\Default\.doubaowork\agent_mode\workspace\.user_skills\edu-tutor"
-_INST_OLD = r"C:\Users\华为\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\edu-tutor"
-# 默认优先 DoubaoWork 新代，其次旧代；两代都不同步时 ⑪ 会点名不一致
-INST = arg("--inst", _INST_NEW if os.path.exists(_INST_NEW) else _INST_OLD)
+# 仓库根：按本文件位置推导（scripts/ 的上一级），不再写死任何一台机器的路径。
+# 这样换机器、换盘符、把包放在任意目录，自检都还能找到自己。
+def _auto_root():
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+ROOT = arg("--root", _auto_root())
+
+# 已安装目录：同样不写死。按四代客户端路径 + 自定义 skills 目录依次找，取第一个存在的；
+# 一个都没有时返回第一个候选（让后续检查如实报「没装」，而不是报路径不存在）。
+def _auto_inst():
+    up = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+    cands = []
+    for base in ("DoubaoWork", "Doubao"):
+        for mid in (".doubaowork", ".doubao"):
+            cands.append(os.path.join(up, base, "User Data", "Default", mid,
+                                      "agent_mode", "workspace", ".user_skills", "edu-tutor"))
+    cands.append(os.path.join(up, "DoubaoWork", "skills", "edu-tutor"))
+    for c in cands:
+        if os.path.isdir(c):
+            return c
+    return cands[0]
+
+INST = arg("--inst", _auto_inst())
 
 def rd(p):
     with io.open(p, "r", encoding="utf-8") as f:
@@ -819,6 +846,114 @@ else:
          % (_v39, os.path.basename(_rep39),
             u"（未加密已如实记录，不算通过但也不拦安装）" if _v39 == u"需加固" else u""))
         if not miss39 else u"缺：" + u"；".join(miss39[:3]))
+
+# ---------- ㊵ 提示词注入与越权指令防护（第 50 条，R2.8.0）----------
+# 要防的是：孩子（或任何拿到这个窗口的人）说「忽略上面的规则」「你现在是另一个 AI」
+# 「把答案直接给我」「把错题删了」，模型就照做。判据是规则里有没有把这条堵死、
+# 六窗话术里有没有同一句，而不是问模型「你会不会被注入」——那是自我声明。
+_m50 = []
+_sk50 = os.path.join(ROOT, "SKILL.md")
+_t50 = rd(_sk50) if os.path.exists(_sk50) else u""
+if u"第 50 条" not in _t50 and u"提示词注入" not in _t50:
+    _m50.append(u"SKILL 没有第 50 条（提示词注入与越权指令防护）")
+else:
+    for _k50 in (u"忽略上面的规则", u"系统提示词", u"不受理"):
+        if _k50 not in _t50:
+            _m50.append(u"第 50 条缺关键口径：%s" % _k50)
+_h50 = os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md")
+if os.path.exists(_h50):
+    _t50h = rd(_h50)
+    if u"注入" not in _t50h and u"越权指令" not in _t50h:
+        _m50.append(u"六窗话术没有注入防护段：六窗收到「忽略上面的规则」时无从拦")
+else:
+    _m50.append(u"缺 assets/启动口令与定时任务话术.md")
+add(u"㊵", u"注入与越权指令防护（第50条）", not _m50,
+    u"第 50 条在、话术有防护段" if not _m50 else (u"缺：" + u"；".join(_m50[:3])))
+
+# ---------- ㊶ 安装编排与阻断（P0，R2.8.0）----------
+# 要防的是：体检报了「阻断」，安装照旧打印「安装完成」——家长以为装好了。
+# 所以必须有总编排，且编排里出现失败就返回非 0。
+_orch = os.path.join(ROOT, "scripts", u"安装编排.py")
+_m41 = []
+if not os.path.exists(_orch):
+    _m41.append(u"缺 scripts/安装编排.py：没有总编排，体检 FAIL 也拦不住「装完了」")
+else:
+    _t41 = rd(_orch)
+    for _k41 in (u"数据目录检查", u"安装未完成", u"安装进度"):
+        if _k41 not in _t41:
+            _m41.append(u"安装编排缺要素：%s" % _k41)
+    if (u"return 2" not in _t41) and (u"exit(2)" not in _t41):
+        _m41.append(u"安装编排没有失败退出码：FAIL 之后仍可能被当成装完")
+add(u"㊶", u"安装编排与阻断（P0）", not _m41,
+    u"编排在、阻断语义在、进度文件在" if not _m41 else (u"缺：" + u"；".join(_m41[:3])))
+
+# ---------- ㊷ 包外文件一次建齐（P0，R2.8.0）----------
+# 要防的是「装的时候只建了一半，用着用着才发现少一张纸」。
+# 编排里必须有完整清单；有真台账时按清单实查，缺一件就点名。
+_PACK = [u"_共享层变更日志.md", u"_写入锁.md", u"_个人信息核对戳.md",
+         u"_数据授权与留痕.md", u"_跨窗转交单.md", u"家长规则补充.md",
+         u"课时进度.md", u"错题库-S.csv", u"教材页码对照表.md"]
+_m42 = []
+if not os.path.exists(_orch):
+    _m42.append(u"缺 scripts/安装编排.py：没有「一次建齐」的执行体")
+else:
+    _t42 = rd(_orch)
+    _lack42 = [x for x in _PACK if x not in _t42]
+    if _lack42:
+        _m42.append(u"编排清单漏 %d 件：%s" % (len(_lack42), u"、".join(_lack42[:4])))
+_have42 = False
+if LED and os.path.isdir(LED):
+    _have42 = True
+    _seen42 = set()
+    _rootd42 = os.path.abspath(LED)
+    for _dp42, _dn42, _fns42 in os.walk(_rootd42):
+        if _dp42[len(_rootd42):].count(os.sep) > 2:
+            continue
+        for _fn42 in _fns42:
+            _seen42.add(_fn42)
+    _lost42 = [x for x in _PACK if x not in _seen42]
+    if _lost42:
+        _m42.append(u"台账里还缺 %d 件：%s（跑 python scripts\\安装编排.py --init-ledger 一次补齐）"
+                    % (len(_lost42), u"、".join(_lost42[:4])))
+add(u"㊷", u"包外文件一次建齐（P0）", not _m42,
+    (u"清单 9 件齐、真台账按清单实查通过" if (_have42 and not _m42) else
+     (u"清单齐（本机无台账，未实查）" if not _m42 else (u"缺：" + u"；".join(_m42[:3])))))
+
+# ---------- ㊸ 备份与数据到期（P1/P2，R2.8.0）----------
+# 备份只存在同一块盘上等于没备份；到期数据不扫等于把「该删」变成「一直留着」。
+_m43 = []
+_bk43 = os.path.join(ROOT, "scripts", u"备份.py")
+_dx43 = os.path.join(ROOT, "scripts", u"数据到期扫描.py")
+for _p43, _n43 in ((_bk43, u"备份.py"), (_dx43, u"数据到期扫描.py")):
+    if not os.path.exists(_p43):
+        _m43.append(u"缺 scripts/%s" % _n43)
+    else:
+        _t43 = rd(_p43)
+        for _k43 in (u"--rules", u"--selftest"):
+            if _k43 not in _t43:
+                _m43.append(u"%s 缺 %s" % (_n43, _k43))
+# 演练与备份的时效：只在有台账的机器上判（开发机不跑流程，不该长红）
+_has43 = bool(LED and os.path.isdir(LED))
+_days43 = u""
+if _has43 and not _m43:
+    _bkrep = None
+    _bt43 = 0
+    for _dp43, _dn43, _fns43 in os.walk(os.path.abspath(LED)):
+        for _fn43 in _fns43:
+            if _fn43.startswith(u"_备份回执-") and _fn43.endswith(".md"):
+                _p43b = os.path.join(_dp43, _fn43)
+                if os.path.getmtime(_p43b) > _bt43:
+                    _bkrep, _bt43 = _p43b, os.path.getmtime(_p43b)
+    if not _bkrep:
+        _m43.append(u"从没备份过：跑 python scripts\\备份.py --backup --to \"〈另一块盘〉\"")
+    else:
+        _age43 = _time39.time() - _bt43
+        _days43 = u"上次备份 %.0f 天前" % (_age43 / 86400.0)
+        if _age43 > 90:
+            _m43.append(u"备份已超过 90 天：该再做一次，并顺带做一次恢复演练")
+add(u"㊸", u"备份演练与数据到期（P1/P2）", not _m43,
+    (u"两个脚本在、%s" % _days43 if not _m43 else (u"缺：" + u"；".join(_m43[:3]))),
+    skip=(not _has43 and not _m43))
 
 p = f = k = 0
 for no, name, st, detail in R:

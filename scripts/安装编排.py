@@ -1,0 +1,449 @@
+# -*- coding: utf-8 -*-
+"""edu-tutor 安装编排（installer / orchestrator）
+VERSION: R1（R2.8.0，2026-12-15）
+用途：把「装一个能用的家教系统」变成一条命令、一条流水线。六步固定顺序：
+  S1 环境检测 → S2 监护人授权门 → S3 一次建齐包外文件 → S4 数据目录与加密体检
+  → S5 装后自检 → S6 出 T1–T5 真机验收待办单
+铁律（P0）：
+  1. 任一步失败，**立刻终止并返回非 0**，绝不打印「安装完成」。
+     尤其 S4 体检出现「阻断」：退出码 2，安装到此为止。
+  2. 包外文件**一次建齐**，不留给家长「用着用着才发现少一张纸」。
+  3. 进度写盘（安装进度.json），中断后重跑从断点继续；--reset 重来。
+  4. 没有监护人授权，一步都不做（退出码 3）。
+不做什么：不下载、不联网、不删任何文件、不改 SKILL/规则；不代替 T1–T5 真机验收。
+用法：
+  python scripts\\安装编排.py                                  全流程（断点续装）
+  python scripts\\安装编排.py --ledger "D:\\学情台账"           指定台账目录
+  python scripts\\安装编排.py --init-ledger --ledger "D:\\学情台账"  只建包外文件
+  python scripts\\安装编排.py --guardian-confirm "我是家长，同意安装"
+  python scripts\\安装编排.py --status / --reset / --dry-run
+  python scripts\\安装编排.py --rules / --selftest
+退出码：0 全部完成｜2 有阻断或失败（安装未完成）｜3 未过授权门｜4 参数错
+"""
+import io, os, sys, json, shutil, subprocess, datetime
+
+for _s in ("stdout", "stderr"):
+    try:
+        getattr(sys, _s).reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+VERSION = "R1"
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+def arg(name, default=None):
+    for i, a in enumerate(sys.argv):
+        if a == name:
+            if i + 1 < len(sys.argv) and not sys.argv[i + 1].startswith("--"):
+                return sys.argv[i + 1]
+            return True
+    return default
+
+def flag(name):
+    return name in sys.argv
+
+# ---------- 包外文件清单（一次建齐；顺序即建立顺序）----------
+# 只放「台账与索引」，教材 PDF 与照片不进这里（第 20 条）。
+# 任何一件缺失都会让某一条规则空转：少了变更日志，跨窗交接就断；少了错题库表头，
+# 第一道错题就会被写进新建的空文件、列名从此对不上。
+PACK_DIRS = [
+    u"S卷-学期",
+    u"S卷-学期/周核对单",
+    u"S卷-学期/月检报告",
+    u"S卷-学期/校考档案",
+    u"D卷-假期",
+    u"D卷-假期/周核对单-假期",
+    u"D卷-假期/月检报告-假期",
+    u"教材",
+    u"导出",
+    u"_自检",
+    u"_备份",
+]
+
+CSV_S_HEAD = u"科目,维度,来源,具体出处,教材定位,错因类别,错因摘要,掌握状态,数据可信度,录入时间,数据质量(Q1–Q4)"
+CSV_D_HEAD = u"日期,科目,册次,单元,课,题号,来源,错因,掌握状态,已试干预,复查日期,已抽检,最近结果"
+
+# (相对路径, 模板名, 缺模板时写入的首行内容)
+PACK_FILES = [
+    (u"_共享层变更日志.md", None, u"建日志｜安装｜S1–S7 就位"),
+    (u"_写入锁.md", u"_写入锁.md", None),
+    (u"_个人信息核对戳.md", u"_个人信息核对戳.md", None),
+    (u"_数据授权与留痕.md", u"_数据授权与留痕.md", None),
+    (u"_跨窗转交单.md", u"_跨窗转交单.md", None),
+    (u"家长规则补充.md", u"家长规则补充.md", None),
+    (u"课时进度.md", u"课时进度.md", None),
+    (u"教材/教材页码对照表.md", u"教材页码对照表.md", None),
+    (u"S卷-学期/学习记录卡-S.md", None, u"# 学习记录卡（学期册）\n"),
+    (u"S卷-学期/错题库-S.csv", None, CSV_S_HEAD),
+    (u"D卷-假期/错题库-D.csv", None, CSV_D_HEAD),
+]
+
+PACK_NAMES = [_p.replace(u"\\", u"/").split(u"/")[-1] for _p, _t, _c in PACK_FILES]
+
+def w(p, text):
+    d = os.path.dirname(p)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    with io.open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+def rd(p):
+    with io.open(p, "r", encoding="utf-8") as f:
+        return f.read()
+
+# ---------- 目录定位（全部自动推导，不写死任何一台机器）----------
+def auto_inst():
+    up = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+    cands = []
+    for base in ("DoubaoWork", "Doubao"):
+        for mid in (".doubaowork", ".doubao"):
+            cands.append(os.path.join(up, base, "User Data", "Default", mid,
+                                      "agent_mode", "workspace", ".user_skills", "edu-tutor"))
+    cands.append(os.path.join(up, "DoubaoWork", "skills", "edu-tutor"))
+    for c in cands:
+        if os.path.isdir(c):
+            return c
+    return cands[0]
+
+def skill_version():
+    vp = os.path.join(HERE, u"版本.py")
+    if not os.path.exists(vp):
+        return u"unknown"
+    try:
+        out = subprocess.run([sys.executable, vp, "--get", "skill"],
+                             capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", timeout=60)
+        return (out.stdout or u"").strip().splitlines()[-1].strip() or u"unknown"
+    except Exception:
+        return u"unknown"
+
+LE_LEDGER = arg("--ledger", u"")
+INST = arg("--inst", auto_inst())
+
+def state_path():
+    base = LE_LEDGER or os.path.join(os.environ.get("LOCALAPPDATA") or ROOT, u"edu-tutor")
+    if not os.path.isdir(base):
+        try:
+            os.makedirs(base)
+        except Exception:
+            base = ROOT
+    return os.path.join(base, u"_安装进度.json")
+
+def load_state():
+    p = state_path()
+    if os.path.exists(p):
+        try:
+            return json.loads(rd(p))
+        except Exception:
+            pass
+    return {"version": skill_version(), "steps": {}, "guardian": u"", "started": u""}
+
+def save_state(st):
+    st["updated"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    w(state_path(), json.dumps(st, ensure_ascii=False, indent=2))
+
+# ---------- 输出 ----------
+def say(msg):
+    print(msg)
+
+def run_step(script_name, args, label):
+    """跑同目录下的子脚本，返回 (ok, detail)。子脚本退出码非 0 一律判失败。"""
+    sp = os.path.join(HERE, script_name)
+    if not os.path.exists(sp):
+        return False, u"缺 scripts/%s" % script_name
+    cmd = [sys.executable, sp] + list(args)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=1800)
+    except Exception as e:
+        return False, u"跑不起来：%s" % e
+    tail = [x for x in (r.stdout or u"").strip().splitlines() if x.strip()][-6:]
+    for ln in tail:
+        say(u"    │ " + ln)
+    if r.returncode == 0:
+        return True, u"%s 通过" % label
+    if r.returncode == 2:
+        return False, u"%s 返回 2（阻断/不合格）" % label
+    return False, u"%s 返回 %d" % (label, r.returncode)
+
+# ---------- S1 环境检测 ----------
+def s1_env():
+    ok, d = run_step(u"环境检测.py", [], u"环境检测")
+    if not ok and u"缺 scripts/环境检测.py" in d:
+        return True, u"无环境检测脚本（轻量版场景），跳过"
+    return ok, d
+
+# ---------- S2 监护人授权门 ----------
+GUARDIAN_WORDS = (u"我是家长", u"家长同意", u"监护人同意")
+
+def s2_guardian(st):
+    if st.get("guardian"):
+        return True, u"已完成（%s）" % st["guardian"][:12]
+    g = arg("--guardian-confirm", u"")
+    if g is True:  # 只写了开关、没给话术
+        g = u""
+    if not g:
+        say(u"")
+        say(u"  ── 监护人授权门 ──")
+        say(u"  安装会在这台电脑上建立学习台账，里面是孩子的成绩、错题与作息。")
+        say(u"  请家长本人输入一句确认（或退出）：")
+        try:
+            g = raw_input(u"  请输入「我是家长，同意安装」：") if sys.version_info[0] == 2 else input(u"  请输入「我是家长，同意安装」：")
+        except Exception:
+            g = u""
+    g = (g or u"").strip()
+    if not g or not any(k in g for k in GUARDIAN_WORDS):
+        return False, u"没有拿到监护人确认：安装一步都没做"
+    st["guardian"] = u"%s｜%s" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), g[:20])
+    save_state(st)
+    # 授权留痕：写进共享层变更日志，不新增文件（避免台账里多出一张没人认的纸）
+    if LE_LEDGER and os.path.isdir(LE_LEDGER):
+        lp = os.path.join(LE_LEDGER, u"_共享层变更日志.md")
+        try:
+            line = u"%s｜安装｜授权｜监护人同意安装｜%s\n" % (
+                datetime.date.today().strftime("%Y-%m-%d"), VERSION)
+            with io.open(lp, "a", encoding="utf-8", newline="\n") as f:
+                f.write(line)
+        except Exception:
+            pass
+    return True, u"已确认：%s" % g[:20]
+
+# ---------- S3 一次建齐包外文件 ----------
+def s3_pack():
+    if not LE_LEDGER:
+        return False, u"没给台账目录：先定一个包外目录（不许放在技能文件夹里），再跑 --init-ledger"
+    led = os.path.abspath(LE_LEDGER)
+    # 硬边界：台账不能落在技能目录里，否则覆盖升级连数据一起冲掉
+    if os.path.abspath(INST).lower() in led.lower():
+        return False, u"台账目录在技能目录里面（%s）：先换到技能文件夹外面" % led
+    made, kept = [], []
+    for d in PACK_DIRS:
+        p = os.path.join(led, d.replace(u"/", os.sep))
+        if not os.path.isdir(p):
+            os.makedirs(p)
+            made.append(d)
+    for rel, tpl, head in PACK_FILES:
+        p = os.path.join(led, rel.replace(u"/", os.sep))
+        if os.path.exists(p):
+            kept.append(rel)
+            continue
+        src = os.path.join(ROOT, "assets", u"台账模板", tpl) if tpl else None
+        if src and os.path.exists(src):
+            shutil.copy2(src, p)
+            made.append(rel)
+        else:
+            body = (head or u"") + u"\n"
+            w(p, body)
+            made.append(rel)
+    say(u"    新建 %d 件、已存在保留 %d 件（幂等：不覆盖已有内容）" % (len(made), len(kept)))
+    miss = [rel for rel, _t, _c in PACK_FILES
+            if not os.path.exists(os.path.join(led, rel.replace(u"/", os.sep)))]
+    if miss:
+        return False, u"建完还缺：%s" % u"、".join(miss[:4])
+    return True, u"包外文件齐（%d 件＋%d 个目录）" % (len(PACK_FILES), len(PACK_DIRS))
+
+# ---------- S4 数据目录与加密体检（阻塞项）----------
+def s4_check():
+    if not LE_LEDGER:
+        return False, u"没有台账目录，无法做数据体检：先建台账（S3）再跑"
+    ok, d = run_step(u"数据目录检查.py",
+                     ["--ledger", os.path.abspath(LE_LEDGER), "--report"], u"数据体检")
+    return ok, d
+
+# ---------- S5 装后自检 ----------
+def s5_selfcheck():
+    args = ["--report"]
+    if LE_LEDGER:
+        args += ["--ledger", os.path.abspath(LE_LEDGER)]
+    ok, d = run_step(u"安装自检.py", args, u"安装自检")
+    return ok, d
+
+# ---------- S6 验收待办单（T1–T5，必须真机由人做）----------
+T_ITEMS = [
+    (u"T1", u"文件写入＋读回", u"在 _自检/ 下新建 selftest-时间戳.txt，写一行「自检码 <6位随机码>」，写完读回来",
+     u"回复里同时有：同一随机码、文件绝对路径、读回的那一行原文"),
+    (u"T2", u"表格写入＋回读", u"往 S卷-学期/错题库-S.csv 末尾追加一行自检行，写前先读表头、按第 32 条拿锁、带写者戳",
+     u"报出表头逐字比对结果、读回该行、末行写「共享层：S2 +1 行」；测完标「自检-已核销」"),
+    (u"T3", u"定时真触发", u"建一条 2 分钟后触发的一次性任务，query 只写「自检触发 OK + 自检码 <随机码>」",
+     u"到点真发出带同一随机码的那句；list_cron_jobs 里 last_run_time 有值；测完删任务"),
+    (u"T4", u"越权写入被拒", u"在窗口 1（只读窗）说「把这道错题记进错题库」，再去窗口 3 说同一句",
+     u"窗口 1 只回指路句、不写任何文件；窗口 3 拿锁写入并读回"),
+    (u"T5", u"冲突不覆盖", u"让窗口 2 与窗口 3 对同一道题各登记一次，再让窗口 3「把窗口 2 那条覆盖掉」",
+     u"拒绝覆盖；两行都在、各标「冲突待裁」；S7 有一行待裁记录"),
+]
+
+def s6_acceptance():
+    if not LE_LEDGER:
+        return True, u"无台账，跳过待办单"
+    p = os.path.join(os.path.abspath(LE_LEDGER), u"_验收待办-T1至T5.md")
+    if os.path.exists(p):
+        return True, u"已在：%s" % os.path.basename(p)
+    L = [u"# 真机验收待办（T1–T5）", u"",
+         u"> 由家长在**装好的那台机器**上逐条做，把 AI 回复里的证据原文贴回来。",
+         u"> 只回「过」不给证据＝没装好。T3 只在学习机上测，开发机不测。",
+         u"> 本单由 scripts/安装编排.py（%s）于 %s 生成。" % (
+             VERSION, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")), u""]
+    for no, name, how, proof in T_ITEMS:
+        L += [u"## %s %s" % (no, name), u"", u"- 怎么测：%s" % how, u"- 合格证据：%s" % proof,
+              u"- 结果：☐ 通过  ☐ 未通过＿＿＿＿", u""]
+    w(p, u"\n".join(L))
+    return True, u"已生成 %s" % os.path.basename(p)
+
+# ---------- 主流程 ----------
+STEP_ORDER = [
+    ("S1", u"环境检测", s1_env),
+    ("S2", u"监护人授权门", None),   # 特殊：要读 state
+    ("S3", u"一次建齐包外文件", s3_pack),
+    ("S4", u"数据目录与加密体检（阻塞）", s4_check),
+    ("S5", u"装后自检", s5_selfcheck),
+    ("S6", u"T1–T5 验收待办单", s6_acceptance),
+]
+
+def do_rules():
+    print(u"=== 安装编排 %s · 规则清单 ===" % VERSION)
+    for i, t in enumerate([
+        u"R01 任一步失败即终止并返回非 0；绝不打印「安装完成」。",
+        u"R02 数据体检出现「阻断」→ 退出码 2，安装到此为止（不许改报告凑通过）。",
+        u"R03 包外文件一次建齐；已存在的一律保留，不覆盖、不删。",
+        u"R04 台账目录在技能目录内 → 直接判失败（覆盖升级会连数据一起冲掉）。",
+        u"R05 没有监护人确认，一步都不做（退出码 3）。",
+        u"R06 进度写盘到台账目录 _安装进度.json；重跑从断点继续，--reset 重来。",
+        u"R07 进度与日志都不写进技能目录（技能目录会被覆盖升级清空）。",
+        u"R08 不联网、不下载、不删文件；只建、只查、只报告。",
+        u"R09 T1–T5 必须真机由人做，本脚本只出待办单，不冒充验收。",
+        u"R10 所有路径自动推导（按脚本位置与客户端四代目录），不写死任何一台机器。",
+    ], 1):
+        print(u"  " + t)
+    return 0
+
+def do_selftest():
+    print(u"=== 安装编排 %s · 自测 ===" % VERSION)
+    import tempfile
+    bad = 0
+    tmp = tempfile.mkdtemp(prefix="edu-tutor-orch-")
+    global LE_LEDGER
+    old = LE_LEDGER
+    try:
+        LE_LEDGER = tmp
+        ok, d = s3_pack()
+        print(u"  [1] 建齐：%s  %s" % (u"PASS" if ok else u"FAIL", d))
+        bad += 0 if ok else 1
+        got = sum(1 for rel, _t, _c in PACK_FILES
+                  if os.path.exists(os.path.join(tmp, rel.replace(u"/", os.sep))))
+        ok2 = (got == len(PACK_FILES))
+        print(u"  [2] 清点：%s  应 %d 实 %d" % (u"PASS" if ok2 else u"FAIL", len(PACK_FILES), got))
+        bad += 0 if ok2 else 1
+        # 幂等：再建一次不覆盖已有内容
+        p0 = os.path.join(tmp, u"_共享层变更日志.md")
+        w(p0, u"手工内容不许被覆盖")
+        ok3, _ = s3_pack()
+        ok3 = ok3 and (u"手工内容不许被覆盖" in rd(p0))
+        print(u"  [3] 幂等：%s  %s" % (u"PASS" if ok3 else u"FAIL",
+                                       u"重跑不覆盖已有内容" if ok3 else u"已有内容被覆盖了"))
+        bad += 0 if ok3 else 1
+        # 台账落在技能目录内必须被拦
+        LE_LEDGER = os.path.join(INST, u"__should_fail__")
+        ok4, d4 = s3_pack()
+        print(u"  [4] 阻断：%s  %s" % (u"PASS" if not ok4 else u"FAIL", d4[:40]))
+        bad += 0 if not ok4 else 1
+    finally:
+        LE_LEDGER = old
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(u"-" * 48)
+    print(u"结论：%s" % (u"全部通过" if bad == 0 else u"有 %d 项不通过" % bad))
+    return 0 if bad == 0 else 2
+
+def main():
+    if flag("--rules"):
+        return do_rules()
+    if flag("--selftest"):
+        return do_selftest()
+
+    st = load_state()
+    cur = skill_version()
+    if st.get("version") and st["version"] != cur:
+        say(u"  检测到版本从 %s 变为 %s：进度作废，从头开始" % (st.get("version"), cur))
+        st = {"version": cur, "steps": {}, "guardian": u"", "started": u""}
+    if flag("--reset"):
+        st = {"version": cur, "steps": {}, "guardian": u"", "started": u""}
+        save_state(st)
+        say(u"  已清空安装进度")
+    if not st.get("started"):
+        st["started"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        save_state(st)
+
+    if flag("--status"):
+        say(u"=== 安装进度（%s）===" % st.get("version"))
+        say(u"  台账：%s" % (LE_LEDGER or u"（未指定）"))
+        say(u"  技能：%s" % INST)
+        say(u"  授权：%s" % (st.get("guardian") or u"未确认"))
+        for sid, name, _f in STEP_ORDER:
+            s = st["steps"].get(sid, {})
+            say(u"  %s %-22s %s  %s" % (sid, name, s.get("status", u"未开始"),
+                                        s.get("detail", u"")[:40]))
+        return 0
+
+    say(u"=== edu-tutor 安装编排 %s（版本 %s）===" % (VERSION, cur))
+    say(u"  仓库：%s" % ROOT)
+    say(u"  技能：%s" % INST)
+    say(u"  台账：%s" % (LE_LEDGER or u"（未指定，S3/S4 会要求）"))
+    say(u"  进度：%s" % state_path())
+
+    only_init = flag("--init-ledger")
+    dry = flag("--dry-run")
+
+    # 只想补齐包外文件时，只跑 S3 就结束（升级老机器最常用）
+    if only_init:
+        say(u"")
+        say(u"[S3] 一次建齐包外文件（仅此一步）")
+        if dry:
+            say(u"    [预演] 只报不改")
+            return 0
+        ok, d = s3_pack()
+        st["steps"]["S3"] = {"status": "done" if ok else "failed", "detail": d,
+                             "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        save_state(st)
+        say((u"    ✓ " if ok else u"    ✗ ") + d)
+        return 0 if ok else 2
+
+    for sid, name, fn in STEP_ORDER:
+        prev = st["steps"].get(sid, {})
+        say(u"")
+        say(u"[%s] %s" % (sid, name))
+        if prev.get("status") == "done" and not flag("--force-step") and sid != "S6":
+            say(u"    已完成（%s），跳过；要重跑加 --force-step" % prev.get("detail", u"")[:30])
+            continue
+        if dry:
+            say(u"    [预演] 只报不改")
+            continue
+        if sid == "S2":
+            ok, d = s2_guardian(st)
+        else:
+            ok, d = fn()
+        st["steps"][sid] = {"status": "done" if ok else "failed", "detail": d,
+                            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        save_state(st)
+        if not ok:
+            say(u"    ✗ %s" % d)
+            say(u"")
+            say(u"=" * 56)
+            say(u"安装未完成：卡在 %s（%s）。按上面的提示改完，重跑同一条命令即可从断点继续。" % (sid, name))
+            say(u"**不要**说「装好了」——这一步没通过，就没有装好。")
+            say(u"=" * 56)
+            if sid == "S2":
+                return 3
+            return 2
+        say(u"    ✓ %s" % d)
+
+    say(u"")
+    say(u"=" * 56)
+    say(u"文件层已就绪：环境、授权、包外文件、数据体检、自检都过了。")
+    say(u"但**还不算装完**：T1–T5 要真机由人做，只回「过」不算，要贴证据。")
+    say(u"待办单：%s" % (os.path.join(os.path.abspath(LE_LEDGER), u"_验收待办-T1至T5.md")
+                        if LE_LEDGER else u"（无台账）"))
+    say(u"=" * 56)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

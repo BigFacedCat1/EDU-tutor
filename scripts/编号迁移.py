@@ -27,6 +27,13 @@ import csv
 import io
 import datetime
 
+# Windows 默认编码（cp936）编不了 ㊳㊴ 这类符号，先锁 UTF-8，编码不对就替换
+for _s in ("stdout", "stderr"):
+    try:
+        getattr(sys, _s).reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 VERSION = "R1"
 RULES = [
     ("R01", "前缀只管窗：HL（课堂答疑）／RJ（晚间日检）／ZY（周月检）／XK（校考分析）；HL 是沿用的老标头，不再解释成别的词"),

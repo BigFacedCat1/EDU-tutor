@@ -29,6 +29,13 @@ import os
 import re
 import sys
 
+# Windows 默认编码（cp936）编不了 ㊳㊴ 这类符号，先锁 UTF-8，编码不对就替换
+for _s in ("stdout", "stderr"):
+    try:
+        getattr(sys, _s).reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 VERSION = "R2"
 
 RULES = [
