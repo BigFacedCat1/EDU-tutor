@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R20（R2.7.1，2026-12-15）
+VERSION: R21（R2.7.2，2026-12-15）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -8,7 +8,7 @@ VERSION: R20（R2.7.1，2026-12-15）
 """
 import io, os, re, sys, hashlib, subprocess, json
 
-VERSION = "R20"
+VERSION = "R21"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -747,6 +747,78 @@ for _rel, _ in _need38:
 add(u"㊳", u"并发写与标注（第33条）", not miss38,
     (u"单一写入器在、定性短语 %d 处、无夸大表述" % _hit38) if not miss38
     else u"缺：" + u"；".join(miss38[:3]))
+
+# ㊴ 数据目录与加密：装完必须真查过一次，并留下可复核的报告（第 34 条）
+#    判据落在「有没有如实查过、报告能不能复核」，不落在「结论必须好看」——
+#    否则最省事的通过方式就是不查或改报告，那比不加密更危险。
+import time as _time39
+miss39 = []
+_v39 = u"—"
+_dc39 = os.path.join(ROOT, "scripts", u"数据目录检查.py")
+_rep39 = u""
+if not os.path.exists(_dc39):
+    miss39.append(u"缺 scripts/数据目录检查.py（第 34 条强制体检没有载体）")
+if not LED:
+    add(u"㊴", u"数据目录与加密（第34条）", True,
+        u"未给 --ledger 且上级无 学情台账，跳过（开发机不跑流程）", skip=True)
+else:
+    try:
+        _env39 = dict(os.environ)
+        _env39["EDU_NO_VERSIONS"] = "1"
+        _r39 = subprocess.run([sys.executable, _dc39, "--ledger", LED, "--json"],
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=_env39, timeout=120)
+        _pay39 = None
+        for _ln in (_r39.stdout or "").split("\n"):
+            _ln = _ln.strip()
+            if _ln.startswith("{"):
+                _pay39 = json.loads(_ln)
+                break
+        if not _pay39:
+            miss39.append(u"现场检查没有输出，体检等于没做")
+        else:
+            _v39 = _pay39.get("verdict") or u"—"
+            if _v39 == u"阻断":
+                _bad = [i["code"] + u" " + i["name"] for i in _pay39.get("items", [])
+                        if i["verdict"] == u"阻断"]
+                miss39.append(u"数据目录有阻断项：" + u"；".join(_bad[:2]))
+    except Exception as _e39:
+        miss39.append(u"现场检查出错：%s" % _e39)
+
+    # 报告必须在台账目录或其上一层，且未过期、指纹对得上
+    _best, _bt = u"", -1
+    for _d39 in (LED, os.path.dirname(LED.rstrip("\\/"))):
+        if not (_d39 and os.path.isdir(_d39)):
+            continue
+        try:
+            for _fn in os.listdir(_d39):
+                if _fn.startswith(u"数据目录体检-") and _fn.endswith(".md"):
+                    _p39 = os.path.join(_d39, _fn)
+                    _t39 = os.path.getmtime(_p39)
+                    if _t39 > _bt:
+                        _best, _bt = _p39, _t39
+        except Exception:
+            pass
+    _rep39 = _best
+    if not _rep39:
+        miss39.append(u"没有体检报告：先跑 python scripts\\数据目录检查.py --ledger \"%s\" --report" % LED)
+    else:
+        _age39 = (_time39.time() - _bt) / 86400.0
+        if _age39 > 7:
+            miss39.append(u"报告已过期 %.1f 天（超过 7 天）：重跑一次再算装完" % _age39)
+        try:
+            _rv39 = subprocess.run([sys.executable, _dc39, "--verify", _rep39],
+                                   capture_output=True, text=True, encoding="utf-8",
+                                   errors="replace", timeout=90)
+            if _rv39.returncode != 0:
+                miss39.append(u"报告指纹对不上：内容被改过，结论不认")
+        except Exception as _e39b:
+            miss39.append(u"报告复核跑不起来：%s" % _e39b)
+    add(u"㊴", u"数据目录与加密（第34条）", not miss39,
+        (u"结论 %s｜报告 %s｜指纹一致%s"
+         % (_v39, os.path.basename(_rep39),
+            u"（未加密已如实记录，不算通过但也不拦安装）" if _v39 == u"需加固" else u""))
+        if not miss39 else u"缺：" + u"；".join(miss39[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:
