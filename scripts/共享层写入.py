@@ -37,7 +37,7 @@ VERSION: R1
 文件放哪：代码在技能目录，数据在包外。写入日志 `_写入日志.jsonl` 落在台账根（--ledger 或当前目录），
 不写进技能目录——技能目录会被覆盖升级，日志写在里面等于每次升级清空。
 
-退出码：0 成功／2 锁被占或超时（可重试）／3 参数错／4 目标不存在（--read 除外）
+退出码：0 成功／2 锁被占或超时（可重试）／3 参数错／4 目标不存在（--read 除外）／5 身份不符拒绝写入
 """
 import io, os, sys, json, time, hashlib, datetime
 
@@ -59,6 +59,7 @@ RULES = [
     ("W06", "指纹可比：--status 比对日志里的 sha 与文件实际 sha，不符即报「有人绕过脚本改了文件」"),
     ("W07", "诚实边界：绕过本脚本直接写文件，锁不生效；本机制是单一写入器，不是文件系统权限隔离——定性一律写「协作约定，非技术隔离」"),
     ("W08", "超时不算失败数据：拿不到锁返回退出码 2 并说明谁在写，调用方稍后重试，不许盲写第二遍"),
+    ("W09", "写入前身份门：台账根有身份卡就核对实例与路径，不符返回退出码 5 拒绝写入；无卡的旧台账放行"),
 ]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -209,6 +210,23 @@ def log_write(target, who, action, nbytes, after_sha):
 
 
 # ---------------- 动作 ----------------
+def instance_gate():
+    """写入前身份门（R2.9.0，P0-2）。台账根有身份卡才核对：
+    卡内 ledger_dir 与当前 LEDGER 不符即拒绝写入。无卡（R2.9.0 之前的旧台账）放行，
+    不强迫老用户先补卡。身份门异常不许变成「硬阻断所有写入」，如实说明并跳过。"""
+    try:
+        import importlib
+        m = importlib.import_module(u"实例校验")
+        cp = os.path.join(LEDGER, m.CARD_NAME)
+        if not os.path.exists(cp):
+            return True, u""
+        card = json.loads(rd_text(cp))
+        ok, probs = m.validate(card, u"", LEDGER)
+        return ok, (u"；".join(probs[:2]))
+    except Exception as e:
+        return True, u"身份门跳过（%s）" % e
+
+
 def do_read(target):
     if not os.path.exists(target):
         say(u"[停] 目标不存在：%s" % target)
@@ -219,6 +237,11 @@ def do_read(target):
 
 
 def do_write(target, who, action, transform, dry):
+    _gok, _gmsg = instance_gate()
+    if not _gok:
+        say(u"[身份不符] 本次写入已拒绝：%s" % _gmsg)
+        say(u"           先在系统窗核对实例身份，不许把数据写进别的目录。")
+        return 5
     lock = FileLock(target)
     if not lock.acquire():
         holder = lock.holder()
@@ -339,13 +362,29 @@ def run_selftest():
         l3.release()
     say(u"案例4 释放后可再次获取：%s" % (u"过" if ok4 else u"不合格"))
 
+    # 案例5 身份门：无卡放行；卡内路径不符必须拒绝
+    global LEDGER
+    _old_led = LEDGER
+    LEDGER = d
+    ok5a, _ = instance_gate()
+    import importlib
+    _m = importlib.import_module(u"实例校验")
+    _card5, _ = _m.ensure_card(d, d)
+    _card5["ledger_dir"] = os.path.join(d, u"别的地方")
+    with io.open(os.path.join(d, _m.CARD_NAME), "w", encoding="utf-8", newline="") as _f5:
+        json.dump(_card5, _f5, ensure_ascii=False)
+    ok5b, _msg5 = instance_gate()
+    LEDGER = _old_led
+    ok5 = ok5a and (not ok5b)
+    say(u"案例5 身份门路径不符拒绝写入：%s" % (u"过" if ok5 else u"不合格"))
+
     try:
         for f in os.listdir(d):
             os.remove(os.path.join(d, f))
         os.rmdir(d)
     except Exception:
         pass
-    return 0 if (ok1 and ok2 and ok3 and ok4) else 1
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
 
 
 def main():
@@ -398,6 +437,10 @@ def main():
             if before and not before.endswith("\n"):
                 before += "\n"
             return before + append_line + "\n"
+        _gok2, _gmsg2 = instance_gate()
+        if not _gok2:
+            say(u"[身份不符] 本次写入已拒绝：%s" % _gmsg2)
+            return 5
         lock_holder = FileLock(target, timeout=lock_timeout)
         # 复用 do_write 的逻辑，但允许自定义超时
         if not lock_holder.acquire():

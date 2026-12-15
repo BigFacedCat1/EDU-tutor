@@ -28,7 +28,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R3"
+VERSION = "R4"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -81,6 +81,10 @@ PACK_FILES = [
 ]
 
 PACK_NAMES = [_p.replace(u"\\", u"/").split(u"/")[-1] for _p, _t, _c in PACK_FILES]
+
+# 身份卡是第 12 件包外文件，但生成方式特殊：由 实例校验.py 生成唯一实例 ID 与路径绑定，
+# 不是复制模板，所以不放进 PACK_FILES，单独在 s3_pack 里调。
+CARD_FILE = u"_实例身份卡.json"
 
 def w(p, text):
     d = os.path.dirname(p)
@@ -255,6 +259,25 @@ def s2_guardian(st):
     return True, u"已确认：%s" % g[:20]
 
 # ---------- S3 一次建齐包外文件 ----------
+# 同目录导入实例校验模块（中文名模块用 importlib 更稳，避免不同环境 import 中文的差异）
+import importlib
+try:
+    _inst_mod = importlib.import_module(u"实例校验")
+except Exception:
+    _inst_mod = None
+
+def ensure_instance_card(ledger, skill_dir):
+    """生成身份卡。卡坏了返回失败，绝不静默重建（实例 ID 一旦生成不许换）。"""
+    if _inst_mod is None:
+        return False, u"缺 scripts/实例校验.py：无法生成实例身份卡"
+    try:
+        card, _created = _inst_mod.ensure_card(ledger, skill_dir)
+        if card is None:
+            return False, u"实例身份卡已损坏：先修卡再继续，不许静默重建"
+        return True, card.get("instance_id")
+    except Exception as e:
+        return False, u"生成身份卡失败：%s" % e
+
 def s3_pack():
     if not LE_LEDGER:
         return False, u"没给台账目录：先定一个包外目录（不许放在技能文件夹里），再跑 --init-ledger"
@@ -282,12 +305,26 @@ def s3_pack():
             body = (head or u"") + u"\n"
             w(p, body)
             made.append(rel)
+    # 身份卡：存在则原样保留（绝不换 ID），不存在才由实例校验脚本生成
+    card_p = os.path.join(led, CARD_FILE)
+    if os.path.exists(card_p):
+        kept.append(CARD_FILE)
+    else:
+        # skill_dir 用 ROOT（当前正在运行的技能目录，按脚本位置推导），不用 INST：
+        # INST 是「已安装目录」概念，开发仓库里跑编排时它与实际技能目录不是一回事，
+        # 记进去会让身份卡把技能目录写错，--check 反而判自己不符。
+        ok_card, card_msg = ensure_instance_card(led, ROOT)
+        if not ok_card:
+            return False, card_msg
+        made.append(CARD_FILE)
     say(u"    新建 %d 件、已存在保留 %d 件（幂等：不覆盖已有内容）" % (len(made), len(kept)))
     miss = [rel for rel, _t, _c in PACK_FILES
             if not os.path.exists(os.path.join(led, rel.replace(u"/", os.sep)))]
+    if not os.path.exists(card_p):
+        miss.append(CARD_FILE)
     if miss:
         return False, u"建完还缺：%s" % u"、".join(miss[:4])
-    return True, u"包外文件齐（%d 件＋%d 个目录）" % (len(PACK_FILES), len(PACK_DIRS))
+    return True, u"包外文件齐（%d 件＋%d 个目录，含实例身份卡）" % (len(PACK_FILES) + 1, len(PACK_DIRS))
 
 # ---------- S4 数据目录与加密体检（阻塞项）----------
 def s4_check():
@@ -359,6 +396,7 @@ def do_rules():
         u"R08 不联网、不下载、不删文件；只建、只查、只报告。",
         u"R09 T1–T5 必须真机由人做，本脚本只出待办单，不冒充验收。",
         u"R10 所有路径自动推导（按脚本位置与客户端四代目录），不写死任何一台机器。",
+        u"R11 实例身份卡随包外文件一次建齐：实例 ID 唯一且不许改，路径不符即阻断写入。",
     ], 1):
         print(u"  " + t)
     return 0
@@ -393,6 +431,16 @@ def do_selftest():
         ok4, d4 = s3_pack()
         print(u"  [4] 阻断：%s  %s" % (u"PASS" if not ok4 else u"FAIL", d4[:40]))
         bad += 0 if not ok4 else 1
+        # 身份卡：建齐且二次运行不换 ID
+        LE_LEDGER = tmp
+        ok5a, d5 = ensure_instance_card(tmp, INST)
+        cp = os.path.join(tmp, CARD_FILE)
+        iid_first = json.loads(rd(cp)).get("instance_id")
+        ok5b, _ = s3_pack()
+        iid_second = json.loads(rd(cp)).get("instance_id")
+        ok5 = ok5a and ok5b and (iid_first == iid_second)
+        print(u"  [5] 身份卡：%s  %s（重跑不换 ID）" % (u"PASS" if ok5 else u"FAIL", iid_first))
+        bad += 0 if ok5 else 1
     finally:
         LE_LEDGER = old
         shutil.rmtree(tmp, ignore_errors=True)

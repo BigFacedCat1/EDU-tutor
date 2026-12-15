@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R24"
+VERSION = "R25"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -996,6 +996,76 @@ else:
 add(u"㊹", u"环境检测硬阻断不退化成提示", not _m44,
     u"①–⑤ 全是硬阻断、判定入口唯一、回归集实证通过" if not _m44
     else (u"缺：" + u"；".join(_m44[:3])))
+
+# ---------- ㊺ 实例身份卡与写入前校验（P0-2，R2.9.0）----------
+# 要防的是：两个孩子的实例指向同一个飞书 Base、错题互相串；台账被复制到别处还在写。
+# 判据：实例校验脚本齐、回归集 8/8、有真台账时 --check 必须通过、编排把身份卡列进包外清单。
+_ic = os.path.join(ROOT, "scripts", u"实例校验.py")
+_m45 = []
+if not os.path.exists(_ic):
+    _m45.append(u"缺 scripts/实例校验.py：没有实例身份门")
+else:
+    _t45 = rd(_ic)
+    for _need in (u"new_instance_id", u"validate", u"ensure_card", u"register_in_index"):
+        if _need not in _t45:
+            _m45.append(u"实例校验缺 %s()：身份门不完整" % _need)
+    try:
+        _r45 = subprocess.run([sys.executable, _ic, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        if _r45.returncode != 0:
+            _m45.append(u"实例校验自测不通（退码 %d）" % _r45.returncode)
+        elif u"全部通过（8/8）" not in (_r45.stdout or u""):
+            _m45.append(u"实例校验回归集未达 8/8")
+    except Exception as _e45:
+        _m45.append(u"跑不起来自测：%s" % _e45)
+# 编排必须把身份卡列进包外清单（CARD_FILE 常量），否则新装机不会建卡
+_torch = rd(_orch) if os.path.exists(_orch) else u""
+if u"CARD_FILE" not in _torch or u"_实例身份卡.json" not in _torch:
+    _m45.append(u"编排未把 _实例身份卡.json 列进包外清单")
+# 有真台账：实跑 --check，身份不符直接 FAIL
+if LED and os.path.isdir(LED):
+    try:
+        _rc45 = subprocess.run([sys.executable, _ic, "--ledger", os.path.abspath(LED), "--check"],
+                               capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=120)
+        if _rc45.returncode != 0:
+            _tail45 = [x for x in (_rc45.stdout or u"").splitlines() if x.strip()][-2:]
+            _m45.append(u"真台账身份校验未过：%s" % u"；".join(_tail45)[:80])
+    except Exception as _e45b:
+        _m45.append(u"真台账校验跑不起来：%s" % _e45b)
+add(u"㊺", u"实例身份卡与写入前校验（P0-2）", not _m45,
+    (u"身份门齐、回归 8/8、真台账 --check 通过" if not _m45
+     else (u"缺：" + u"；".join(_m45[:3]))))
+
+# ---------- ㊻ 真机验收待办（R2.8.3 引用，R2.9.0 补实）----------
+# SKILL 第 53 条与 assets/真机验收-T1至T5.md 都引用了本项，原先自检里其实没有——
+# 文档指了一个不存在的编号。这里补实：验收清单文件要在、编排要会生成待办单。
+_m46 = []
+_tacc = os.path.join(ROOT, "assets", u"真机验收-T1至T5.md")
+if not os.path.exists(_tacc):
+    _m46.append(u"缺 assets/真机验收-T1至T5.md：真机验收没有清单")
+if u"_验收待办-T1至T5.md" not in _torch:
+    _m46.append(u"编排不会生成 _验收待办-T1至T5.md：S6 缺验收待办")
+add(u"㊻", u"真机验收待办清单", not _m46,
+    u"验收清单在、编排 S6 会出待办单" if not _m46
+    else (u"缺：" + u"；".join(_m46)))
+
+# ---------- ㊼ 隐私权限验收脚本可跑（R2.8.3 引用，R2.9.0 补实）----------
+_priv = os.path.join(ROOT, "scripts", u"隐私权限验收.py")
+_m47 = []
+if not os.path.exists(_priv):
+    _m47.append(u"缺 scripts/隐私权限验收.py")
+else:
+    try:
+        _r47 = subprocess.run([sys.executable, _priv, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        if _r47.returncode != 0:
+            _m47.append(u"隐私权限验收自测不通（退码 %d）" % _r47.returncode)
+    except Exception as _e47:
+        _m47.append(u"跑不起来自测：%s" % _e47)
+add(u"㊼", u"隐私权限验收脚本可跑", not _m47,
+    u"脚本在且自测通过" if not _m47
+    else (u"缺：" + u"；".join(_m47)))
 
 p = f = k = 0
 for no, name, st, detail in R:
