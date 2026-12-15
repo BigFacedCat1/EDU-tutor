@@ -37,6 +37,7 @@ SK = os.path.join(ROOT, "SKILL.md")
 TALK = os.path.join(ROOT, "assets", "启动口令与定时任务话术.md")
 TPL = os.path.join(ROOT, "assets", "台账模板")
 TEST = os.path.join(ROOT, "assets", "验收测试-20题.md")
+FULL = os.path.join(ROOT, "references", "V2.1.3-完整规则.md")
 
 # ① 版本行
 v = ""
@@ -548,8 +549,15 @@ for k_ in (u"家长设定推送时间", u"自然语言时间解析表", u"用建
 for bad_ in (u"现在是 17:00", u"17:00 推今晚清单", u"18:45 起", u"21:40 接在本窗尾"):
     if bad_ in _talk36:
         miss33.append(u"话术残留写死时点「%s」" % bad_)
+# 完整规则归档（实际执行会读）：必须有覆盖声明，且不许残留“时点直接接推送”的写死动作
+_full36 = rd(FULL) if os.path.exists(FULL) else u""
+if u"R2.6.36 时间口径覆盖声明" not in _full36:
+    miss33.append(u"完整规则缺时间口径覆盖声明")
+_bad_full = re.findall(r"[0-9]{1,2}:[0-9]{2}\s*推送", _full36)
+if _bad_full:
+    miss33.append(u"完整规则残留写死推送「%s」" % u"、".join(sorted(set(_bad_full))))
 add(u"㉝", u"家长设定推送时间（R2.6.36）", not miss33,
-    u"第46条与设定流程齐、提示词无硬时间" if not miss33 else u"缺：" + u"；".join(miss33[:4]))
+    u"第46条与设定流程齐、提示词与完整规则无硬时间" if not miss33 else u"缺：" + u"；".join(miss33[:4]))
 
 print(u"=== edu-tutor 安装自检 R17 ===")
 p = f = k = 0
