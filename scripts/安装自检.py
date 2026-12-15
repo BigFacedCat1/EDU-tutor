@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R27（R2.9.2，2026-12-15；P1-4/P1-5 新增 ㊽）
+VERSION: R28（R2.9.3，2026-12-15；P1-6/P1-7/P2-8 新增 ㊾）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R27"
+VERSION = "R28"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1108,6 +1108,50 @@ if not _m48:
 add(u"㊽", u"备份清单加密与跨平台部署（P1-4/P1-5）", not _m48,
     u"manifest/加密/平台守卫齐且自测通过" if not _m48
     else u"；".join(_m48))
+
+# ---------- ㊾ 升级核对/家长向导 与五表六维契约防退化（P1-6/P1-7/P2-8，R2.9.3）----------
+_m49 = []
+_hc = os.path.join(ROOT, "scripts", u"升级核对.py")
+_wz = os.path.join(ROOT, "scripts", u"家长向导.py")
+_hcs = rd(_hc) if os.path.exists(_hc) else u""
+_wzs = rd(_wz) if os.path.exists(_wz) else u""
+for _kw, _txt, _label in (
+    (u"REPORT_SCHEMA", _hcs, u"升级核对缺报告 schema"),
+    (u"platform_readback", _hcs, u"升级核对缺平台回读区分"),
+    (u"check_version", _hcs, u"升级核对缺版本核对"),
+    (u"build_status", _wzs, u"家长向导缺状态页"),
+    (u"build_report", _wzs, u"家长向导缺一页式报告"),
+    (u"cron_todo", _wzs, u"家长向导缺定时清单"),
+):
+    if _kw not in _txt:
+        _m49.append(_label)
+# 五表字段契约：可解析、五表齐、六维明细含五个必填字段
+_contract_p = os.path.join(ROOT, "assets", u"五表字段契约.json")
+try:
+    _c = json.loads(rd(_contract_p))
+    if len(_c.get("tables", [])) != 5:
+        _m49.append(u"字段契约表数量不是 5")
+    _esd = _c.get("exam_six_dim", {})
+    for _rf in (u"六维得分", u"满分", u"失分原因", u"训练动作", u"复测日期"):
+        if _rf not in _esd.get("required_five", []):
+            _m49.append(u"六维契约缺必填：%s" % _rf)
+    if len(_c.get("enums", {}).get("six_dimensions", [])) != 6:
+        _m49.append(u"六维枚举不是 6 个")
+except Exception:
+    _m49.append(u"五表字段契约缺失或损坏")
+# 两个新脚本自测真能跑通
+if not _m49:
+    for _sp in (_hc, _wz):
+        try:
+            _r49 = subprocess.run([sys.executable, _sp, "--selftest"], capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=180)
+            if _r49.returncode != 0:
+                _m49.append(u"%s 自测不通（退码 %d）" %
+                            (os.path.basename(_sp), _r49.returncode))
+        except Exception as _e49:
+            _m49.append(u"%s 自测跑不起来：%s" % (os.path.basename(_sp), _e49))
+add(u"㊾", u"升级核对家长向导与五表六维契约（P1-6/P1-7/P2-8）", not _m49,
+    u"两脚本/契约齐且自测通过" if not _m49 else u"；".join(_m49))
 
 p = f = k = 0
 for no, name, st, detail in R:
