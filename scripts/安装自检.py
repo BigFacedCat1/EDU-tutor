@@ -957,8 +957,9 @@ if _has43 and not _m43:
         _hint43 = u"本机还没备份过：装完后跑 python scripts\\备份.py --backup --to \"〈另一块盘〉\""
     else:
         _age43 = _time39.time() - _bt43
-        _days43 = u"上次备份 %.0f 天前" % (_age43 / 86400.0)
-        if _age43 > 90:
+        _age43_days = _age43 / 86400.0
+        _days43 = u"上次备份 %.0f 天前" % _age43_days
+        if _age43_days > 90:
             _m43.append(u"备份已超过 90 天：该再做一次，并顺带做一次恢复演练")
 add(u"㊸", u"备份演练与数据到期（P1/P2）", not _m43,
     ((u"两个脚本在、%s" % _days43) if not _m43 else (u"缺：" + u"；".join(_m43[:3]))),

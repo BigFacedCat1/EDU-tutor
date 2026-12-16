@@ -552,9 +552,13 @@ say("")
 
 # ---------- 1.5 升级前同步与备份门禁（R2.9.8，第 57 条） ----------
 say("—— 第 1.5 步：升级前同步与备份门禁 ——")
-PREUP = os.path.join(INST, "scripts", u"升级前同步.py")
+# R2.9.11：门禁优先用源包（新版）脚本。升级器本身就是新版，门禁作为其子步骤
+# 必须按最新判据判断「能否安全升级到新版」；若优先取已装旧版，一旦门禁规则在新版
+# 被修正（如 R2.9.10 考卷口径），跨越升级会被旧逻辑误报 blocked。
+# 同号冲突红线在新版中保留；源包缺该脚本时再回退已装版，兼容旧包。
+PREUP = os.path.join(SRC, "scripts", u"升级前同步.py")
 if not os.path.exists(PREUP):
-    PREUP = os.path.join(SRC, "scripts", u"升级前同步.py")
+    PREUP = os.path.join(INST, "scripts", u"升级前同步.py")
 if os.path.exists(PREUP) and LEDGER and os.path.isdir(LEDGER):
     _cmd = [sys.executable, PREUP, "--ledger", LEDGER, "--json"]
     if PREUP_READBACK:
