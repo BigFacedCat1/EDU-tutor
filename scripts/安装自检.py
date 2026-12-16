@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R30"
+VERSION = "R31"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1208,6 +1208,32 @@ if not _m51:
         _m51.append(u"教材识别自测跑不起来：%s" % _e51)
 add(u"㊿·b", u"教材照片识别版次印次与自动回填（R2.9.16）", not _m51,
     u"脚本/口令/回填齐且自测通过" if not _m51 else u"；".join(_m51))
+
+# ---------- ㊿·c 自动验收一次性探针（R2.9.17）----------
+_m52 = []
+_ac = os.path.join(ROOT, "scripts", u"自动验收.py")
+_acs = rd(_ac) if os.path.exists(_ac) else u""
+if not _acs:
+    _m52.append(u"缺 scripts/自动验收.py")
+else:
+    for _kw, _label in ((u"--plan", u"自动验收缺 --plan"), (u"--verify", u"自动验收缺 --verify"),
+                        (u"mark_e06", u"自动验收缺 E06 回写函数")):
+        if _kw not in _acs:
+            _m52.append(_label)
+if u"自动验收.py" not in _sw:
+    _m52.append(u"话术缺自动验收.py 探针口令")
+if u"自动验收.py" not in _sks:
+    _m52.append(u"SKILL 缺第 51 条 ⑩ 自动验收")
+if not _m52:
+    try:
+        _r52 = subprocess.run([sys.executable, _ac, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=180)
+        if _r52.returncode != 0:
+            _m52.append(u"自动验收自测不通（退码 %d）" % _r52.returncode)
+    except Exception as _e52:
+        _m52.append(u"自动验收自测跑不起来：%s" % _e52)
+add(u"㊿·c", u"自动验收一次性探针与E06回写（R2.9.17）", not _m52,
+    u"脚本/口令/回写齐且自测通过" if not _m52 else u"；".join(_m52))
 
 p = f = k = 0
 for no, name, st, detail in R:
