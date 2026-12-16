@@ -84,6 +84,14 @@ def spec_ver(text):
     return m.group(1) if m else u""
 
 
+def current_skill_version():
+    # 当前技能版本唯一来源是同目录 版本.py 的 SKILL_VERSION，不读特征句里手写的版本号：
+    # 手写版本号发版漏更新，体检就会把好端端的任务误判成五条旧（R2.9.12 实测，首行停在 R2.6.36）。
+    p = os.path.join(HERE, u"版本.py")
+    m = re.search(r'(?m)^SKILL_VERSION\s*=\s*["\']([^"\']+)["\']', rd(p))
+    return m.group(1) if m else u""
+
+
 def parse_spec(text):
     """解析特征句清单表格 -> [(条号, 标题, cron, [must_contain...])]"""
     out = []
@@ -224,7 +232,7 @@ def main():
     if not spec_txt:
         print(u"读不到特征句清单：%s" % SPEC)
         return 4
-    cur = spec_ver(spec_txt)
+    cur = current_skill_version()
     specs = parse_spec(spec_txt)
     if not specs:
         print(u"特征句清单里没解析出五条：%s" % SPEC)
@@ -246,7 +254,7 @@ def main():
                          ensure_ascii=False))
         return 0 if not old else 2
 
-    print(u"=== edu-tutor 定时体检 %s（对照特征句 版本=%s）===" % (VERSION, cur or u"未写"))
+    print(u"=== edu-tutor 定时体检 %s（当前版本以版本.py 为准：%s）===" % (VERSION, cur or u"未写"))
     print(u"台账：%s" % (ledger or u"未给（--ledger 缺失，戳读不到，全部按旧）"))
     print(u"戳　：%s" % (stamp_p or u"—"))
     print(u"")

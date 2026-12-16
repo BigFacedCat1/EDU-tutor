@@ -12,7 +12,7 @@
 面向初中生的家庭 AI 辅导闭环 Skill 包：把一个「一学年可用」的家教工作流，工程化成可安装、可迭代的技能目录。
 
 - **技能名**：`edu-tutor`
-- **当前版本**：R2.9.12（唯一版本源：`scripts/版本.py` 的 `SKILL_VERSION`，第 48 条只升不降）
+- **当前版本**：R2.9.13（唯一版本源：`scripts/版本.py` 的 `SKILL_VERSION`，第 48 条只升不降）
 - **两个正式版本（R2.7.0 起，第 49 条）**：
   - **轻量版（纯聊天）**：只有 `SKILL.md`＋`references/`＋`assets/`，**不要求 Python**。规则一条不少，但**不承诺自动定时、自动体检、脚本自检、归档校验、回滚包**。适合不想在电脑上装任何东西的家庭。
   - **完整版（文件版）**：额外含 `scripts/` 与 `archive/`，**明确要求 Python 3.8+**。独有能力：环境检测 `python scripts\环境检测.py`、**数据目录与加密体检 `python scripts\数据目录检查.py --ledger "〈台账〉" --report`（带 sha256 指纹、可 `--verify` 复核）**、安装报告 `python scripts\安装自检.py --report`、升级自动回滚包＋`--rollback-pkg` 整包回退、一键升级、版本源校验、**共享层单一写入器 `python scripts\共享层写入.py`（真实文件锁＋原子替换，多窗同时写不丢行）**。
