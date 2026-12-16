@@ -1188,7 +1188,11 @@ SC_PASS = ""
 SC_TOTAL = 18
 if not DRY:
     try:
-        _sc_cmd = [sys.executable, sc, "--root", SRC, "--inst", INST]
+        # R2.9.12：自检的 --root 必须指向已安装目录 INST，不是临时源包 SRC。
+        # 覆盖完成后 INST 已是新版，自检要验证的是「安装结果」；若 --root 指 SRC，
+        # 实例校验按 __file__ 推导出临时克隆目录，与身份卡里的真实安装路径不符，㊺被误报 FAIL。
+        # 自检脚本 sc 仍取自 SRC，确保运行的是新版检查逻辑；检查对象一律是 INST。
+        _sc_cmd = [sys.executable, sc, "--root", INST, "--inst", INST]
         if LEDGER and os.path.isdir(LEDGER):
             _sc_cmd += ["--ledger", LEDGER]
         r = subprocess.run(_sc_cmd,
