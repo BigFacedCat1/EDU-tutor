@@ -125,6 +125,12 @@ for ln in tl:
     elif ln.startswith(u"规则变更"):
         add("1", u"口径", u"规则变更 %s（%s）：请各窗发一句口令（或贴切换头）" % (p[2] if len(p) > 2 else u"?", p[1] if len(p) > 1 else u""),
             days_since(p[1]) if len(p) > 1 else None)
+    # D 类：登记即推飞书失败 → 待补推，归窗口 3（数据收口窗）日检时补上，不允许一直挂着
+    elif ln.startswith(u"待推飞书"):
+        no = p[1] if len(p) > 1 else u"?"
+        age = days_since(p[2]) if len(p) > 2 else None
+        add("3", u"待推", u"%s 飞书补推（%s）" % (no,
+            p[3] if len(p) > 3 else u"推飞书失败待补"), age)
 
 # ---------- 3) 复查到期（S2 表） ----------
 if os.path.exists(S2):

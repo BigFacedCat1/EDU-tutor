@@ -102,6 +102,11 @@ NO_FETCH = "--no-fetch" in sys.argv
 # R2.6.32：开发机核对落地用 --dev，打印全部过程；家长端默认只打印三板块回执，
 # 过程细节仍完整写进 LOG 与交接单，不丢信息。
 DEV = "--dev" in sys.argv
+# R2.9.8：升级前同步门禁。agent 回读飞书后可把回读 json 经 --readback 透传，
+# 门禁据此直接核对；--strict-preup 要求缺回读（pending）也阻断，默认不阻断
+# （本地快照+回滚包兜底，飞书补推列入交接单）。
+PREUP_READBACK = arg("--readback", "")
+STRICT_PREUP = "--strict-preup" in sys.argv
 
 PROTECT = [os.path.join("references", u"本地学情-S卷.md")]
 SKIP_DIRS = {".git", "__pycache__", u"教材", "node_modules", ".idea", ".vscode"}
@@ -543,6 +548,49 @@ if SRC_TAG:
     say("来源       : %s · commit %s" % (SRC_NOTE, SRC_TAG))
 else:
     say("来源       : %s" % SRC_NOTE)
+say("")
+
+# ---------- 1.5 升级前同步与备份门禁（R2.9.8，第 57 条） ----------
+say("—— 第 1.5 步：升级前同步与备份门禁 ——")
+PREUP = os.path.join(INST, "scripts", u"升级前同步.py")
+if not os.path.exists(PREUP):
+    PREUP = os.path.join(SRC, "scripts", u"升级前同步.py")
+if os.path.exists(PREUP) and LEDGER and os.path.isdir(LEDGER):
+    _cmd = [sys.executable, PREUP, "--ledger", LEDGER, "--json"]
+    if PREUP_READBACK:
+        _cmd += ["--readback", PREUP_READBACK]
+    _rep = None
+    try:
+        _r = subprocess.run(_cmd, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=120)
+        for _ln in (_r.stdout or "").split("\n"):
+            if _ln.strip().startswith("{"):
+                _rep = json.loads(_ln.strip())
+    except Exception as _e:
+        WARN.append(u"升级前门禁没跑成（%s）：本地快照仍保护，飞书对齐请人工核对" % _e)
+    if _rep:
+        _st = _rep.get("status")
+        _bk = _rep.get("backup", {})
+        say("门禁结论   : %s｜备份：%s" % (
+            _st, u"已备份" if _bk.get(u"已备份") else u"无（快照兜底）"))
+        # 红线：同号冲突必阻断，禁止自动覆盖
+        _hard = [x for x in _rep.get("blocking_issues", []) if u"冲突" in x]
+        if _hard:
+            say("[阻断] 发现同号冲突，先交窗 6 裁决、禁止自动覆盖：")
+            for _x in _hard:
+                say("   - " + _x)
+            sys.exit(2)
+        if _st == "pending" and STRICT_PREUP:
+            say("[阻断] strict 模式要求先回读飞书：agent 回读生成 json 后用 --readback 传入")
+            sys.exit(3)
+        for _x in _rep.get("blocking_issues", []):
+            TODO.append(u"[升级前门禁] " + _x)
+        if _st == "pending":
+            TODO.append(u"[升级前门禁] 飞书未回读：升级后让 agent 回读并补推缺行，再核对一致")
+elif not (LEDGER and os.path.isdir(LEDGER)):
+    say("门禁       : 无包外台账，跳过（首次装）")
+else:
+    say("门禁       : 升级前同步.py 缺，跳过（本地快照仍生效）")
 say("")
 
 # ---------- 2. 快照 ----------
