@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R28（R2.9.3，2026-12-15；P1-6/P1-7/P2-8 新增 ㊾）
+VERSION: R29（R2.9.15，2026-12-17；新增 ㊿ 飞书五表一次建齐）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R28"
+VERSION = "R29"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1153,6 +1153,34 @@ if not _m49:
             _m49.append(u"%s 自测跑不起来：%s" % (os.path.basename(_sp), _e49))
 add(u"㊾", u"升级核对家长向导与五表六维契约（P1-6/P1-7/P2-8）", not _m49,
     u"两脚本/契约齐且自测通过" if not _m49 else u"；".join(_m49))
+
+# ---------- ㊿ 飞书五表一次建齐（R2.9.15）----------
+_m50 = []
+_fs = os.path.join(ROOT, "scripts", u"飞书建表.py")
+_fss = rd(_fs) if os.path.exists(_fs) else u""
+if not _fss:
+    _m50.append(u"缺 scripts/飞书建表.py")
+else:
+    for _kw, _label in ((u"--plan", u"飞书建表缺 --plan"), (u"--verify", u"飞书建表缺 --verify"),
+                        (u"verify_readback", u"飞书建表缺回读校验函数")):
+        if _kw not in _fss:
+            _m50.append(_label)
+_sw = rd(os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md"))
+if u"飞书建表.py" not in _sw:
+    _m50.append(u"话术第五节缺飞书建表.py 一次授权口令")
+_sks = rd(os.path.join(ROOT, "SKILL.md"))
+if u"飞书建表.py" not in _sks:
+    _m50.append(u"SKILL 缺第 51 条 ⑧ 飞书建表")
+if not _m50:
+    try:
+        _r50 = subprocess.run([sys.executable, _fs, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=180)
+        if _r50.returncode != 0:
+            _m50.append(u"飞书建表自测不通（退码 %d）" % _r50.returncode)
+    except Exception as _e50:
+        _m50.append(u"飞书建表自测跑不起来：%s" % _e50)
+add(u"㊿", u"飞书五表一次建齐与回读校验（R2.9.15）", not _m50,
+    u"脚本/口令/校验齐且自测通过" if not _m50 else u"；".join(_m50))
 
 p = f = k = 0
 for no, name, st, detail in R:
