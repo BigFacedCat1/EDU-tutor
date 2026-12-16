@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R31"
+VERSION = "R32"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1234,6 +1234,30 @@ if not _m52:
         _m52.append(u"自动验收自测跑不起来：%s" % _e52)
 add(u"㊿·c", u"自动验收一次性探针与E06回写（R2.9.17）", not _m52,
     u"脚本/口令/回写齐且自测通过" if not _m52 else u"；".join(_m52))
+
+# ---------- ㊿·d 一页式总报告（R2.9.18）----------
+_m53 = []
+_zg = os.path.join(ROOT, "scripts", u"总报告.py")
+_zgs = rd(_zg) if os.path.exists(_zg) else u""
+if not _zgs:
+    _m53.append(u"缺 scripts/总报告.py")
+else:
+    for _kw, _label in ((u"--ledger", u"总报告缺 --ledger"), (u"--json", u"总报告缺 --json"),
+                        (u"build_todos", u"总报告缺待办生成函数")):
+        if _kw not in _zgs:
+            _m53.append(_label)
+if u"总报告.py" not in _sks:
+    _m53.append(u"SKILL 缺第 51 条 ⑪ 总报告")
+if not _m53:
+    try:
+        _r53 = subprocess.run([sys.executable, _zg, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=180)
+        if _r53.returncode != 0:
+            _m53.append(u"总报告自测不通（退码 %d）" % _r53.returncode)
+    except Exception as _e53:
+        _m53.append(u"总报告自测跑不起来：%s" % _e53)
+add(u"㊿·d", u"一页式总报告聚合六环节（R2.9.18）", not _m53,
+    u"脚本/口径齐且自测通过" if not _m53 else u"；".join(_m53))
 
 p = f = k = 0
 for no, name, st, detail in R:
