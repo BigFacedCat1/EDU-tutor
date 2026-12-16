@@ -121,7 +121,7 @@ def read_instance_id(led):
         return u""
 
 
-def build_manifest(led, files):
+def build_manifest(led, files, media, encrypted):
     entries, total = [], 0
     for p in files:
         rel = os.path.relpath(p, led).replace(os.sep, "/")
@@ -134,6 +134,8 @@ def build_manifest(led, files):
         "created_by": u"备份.py " + VERSION,
         "instance_id": read_instance_id(led),
         "source_ledger": os.path.abspath(led),
+        "media": media,
+        "encrypted": bool(encrypted),
         "file_count": len(entries),
         "total_bytes": total,
         "files": sorted(entries, key=lambda x: x["path"]),
@@ -213,7 +215,7 @@ def do_backup(led, to, media, password, encrypted_media):
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     zname = u"学情台账-%s%s.zip" % (ts, u"-加密" if password else u"")
     zpath = os.path.join(to, zname)
-    manifest = build_manifest(led, files)
+    manifest = build_manifest(led, files, media, bool(password) or encrypted_media)
     z, err = open_zip_for_write(zpath, password)
     if err:
         print(err)
@@ -242,6 +244,10 @@ def do_backup(led, to, media, password, encrypted_media):
         for x in problems:
             print(u"  ✗ " + x)
         return 2
+
+    # 在台账 _备份/ 留一份最新 manifest，供家长向导状态页读取（zip 内的外部读不到）。
+    w(os.path.join(led, u"_备份", MANIFEST_NAME),
+      json.dumps(manifest, ensure_ascii=False, indent=2))
 
     samedisk = same_disk(led, to)
     is_disaster = (media in DISASTER_MEDIA) and (not samedisk)
@@ -445,7 +451,7 @@ def do_selftest():
 
         # [5] 伪造一个「manifest 说有 3 文件、zip 实际只有 2」的坏包，回读必须失败
         badzip = os.path.join(dst, u"坏包.zip")
-        fakem = dict(build_manifest(led, walk_files(led)))
+        fakem = dict(build_manifest(led, walk_files(led), "internal", False))
         fakem["files"].append({"path": u"幽灵文件.md", "size": 5,
                                "sha256": sha_bytes(b"x" * 5)})
         fakem["file_count"] = len(fakem["files"])
