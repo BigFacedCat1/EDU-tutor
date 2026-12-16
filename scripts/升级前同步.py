@@ -60,11 +60,12 @@ RULES = [
     ("P01", "覆盖升级动手前必过本门禁：备份已做、本地与飞书对齐，缺一不进入覆盖"),
     ("P02", "脚本读不到飞书：云端实况只认 --readback，没传回读标 pending，不假装读云"),
     ("P03", "只补「飞书缺的号」（本地有、飞书无），由 agent 经连接器追加，脚本不直接写飞书"),
-    ("P04", "同号内容冲突或飞书多出本地没有的行：立即阻断、标冲突待裁交窗6，禁止自动覆盖"),
+    ("P04", "同号内容冲突立即阻断、标冲突待裁交窗6，禁止自动覆盖；错题「飞书多出」同样阻断"),
     ("P05", "飞书不可用/未授权：如实报 blocked、仅做本地备份，待推清单交人，不谎报已同步"),
     ("P06", "无备份即阻断；给 --ensure-backup 时自动调 备份.py 落一份，rc 0/2 均算备份已建"),
     ("P07", "报告落包外台账 _升级前同步报告.json，含待追加/冲突/备份状态，可被脚本读取"),
     ("P08", "退出码唯一：0 ready、2 blocked、3 pending，调用方只认退出码与报告 status"),
+    ("P09", "本地执行副本不建考卷 CSV（飞书主数据模式，第52条）：考卷以飞书表4 为准、「飞书多出」不阻断但留清单，考卷冲突仍阻断"),
 ]
 
 
@@ -309,7 +310,16 @@ def build_report(ledger=None, readback_p=None, ensure_backup=None,
     if feishu_papers is not None:
         paper_conflicts = [c.get("id") for c in rb.get("conflicts", [])
                            if c.get("id", "").startswith("KJ-")]
-        report[u"sync"][u"考卷"] = compare_sets(local_papers, feishu_papers, paper_conflicts)
+        paper_cmp = compare_sets(local_papers, feishu_papers, paper_conflicts)
+        if not local_papers:
+            # R2.9.10：本地执行副本不建考卷 CSV（飞书主数据模式，第 52 条），
+            # 考卷以飞书表4 为准：保留清单与冲突，「飞书多出」不阻断，留可复核 note。
+            paper_cmp[u"飞书考卷清单"] = sorted(feishu_papers)
+            paper_cmp[u"飞书多出"] = []
+            paper_cmp[u"note"] = (
+                u"本地执行副本不建考卷 CSV，考卷以飞书表4 为准（共 %d 份）；冲突仍阻断"
+                % len(feishu_papers))
+        report[u"sync"][u"考卷"] = paper_cmp
     else:
         report[u"sync"][u"考卷"] = {u"note": u"回读未含 table4_ids，跳过考卷比对"}
 
@@ -411,11 +421,36 @@ def run_selftest():
         c = compare_sets([u"a", u"b"], [u"b", u"c"], [])
         bad += chk(u"7 集合差集方向",
                    c[u"待追加"] == [u"a"] and c[u"飞书多出"] == [u"c"])
+
+        # 8) 本地无考卷 CSV、飞书有考卷（飞书主数据模式，第52条）→ 不阻断判 ready
+        rb6 = os.path.join(tmp, u"rb6.json")
+        w(rb6, json.dumps({u"schema": READBACK_SCHEMA, u"feishu_available": True,
+                           u"table2_ids": [u"HL-1203-01", u"HL-1203-02"],
+                           u"table4_ids": [u"KJ-2026秋-数学-校考期中-001"],
+                           u"conflicts": []}, ensure_ascii=False))
+        rep = build_report(ledger=led, readback_p=rb6)
+        pse = rep[u"sync"][u"考卷"]
+        ok8 = rep[u"status"] == "ready" and pse[u"飞书多出"] == [] \
+            and pse[u"飞书考卷清单"] == [u"KJ-2026秋-数学-校考期中-001"] \
+            and bool(pse.get(u"note"))
+        bad += chk(u"8 飞书主数据考卷不阻断", ok8)
+
+        # 9) 同一模式下考卷冲突仍阻断（豁免不掩盖冲突）
+        rb7 = os.path.join(tmp, u"rb7.json")
+        w(rb7, json.dumps({u"schema": READBACK_SCHEMA, u"feishu_available": True,
+                           u"table2_ids": [u"HL-1203-01", u"HL-1203-02"],
+                           u"table4_ids": [u"KJ-2026秋-数学-校考期中-001"],
+                           u"conflicts": [{u"id": u"KJ-2026秋-数学-校考期中-001",
+                                           u"reason": u"考卷字段不一致"}]}, ensure_ascii=False))
+        rep = build_report(ledger=led, readback_p=rb7)
+        bad += chk(u"9 考卷冲突仍阻断",
+                   rep[u"status"] == "blocked"
+                   and rep[u"sync"][u"考卷"][u"冲突"] == [u"KJ-2026秋-数学-校考期中-001"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(u"-" * 48)
-    print(u"结论：%s" % (u"全部通过（7/7）" if bad == 0 else u"有 %d 项不通过" % bad))
+    print(u"结论：%s" % (u"全部通过（9/9）" if bad == 0 else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 
