@@ -37,7 +37,7 @@ VERSION: R1
 文件放哪：代码在技能目录，数据在包外。写入日志 `_写入日志.jsonl` 落在台账根（--ledger 或当前目录），
 不写进技能目录——技能目录会被覆盖升级，日志写在里面等于每次升级清空。
 
-退出码：0 成功／2 锁被占或超时（可重试）／3 参数错／4 目标不存在（--read 除外）／5 身份不符拒绝写入
+退出码：0 成功／2 锁被占或超时（可重试）／3 参数错／4 目标不存在（--read 除外）／5 身份不符拒绝写入／6 权限拒绝（环境问题，先改目录权限再重试）
 """
 import io, os, sys, json, time, hashlib, datetime
 
@@ -60,6 +60,7 @@ RULES = [
     ("W07", "诚实边界：绕过本脚本直接写文件，锁不生效；本机制是单一写入器，不是文件系统权限隔离——定性一律写「协作约定，非技术隔离」"),
     ("W08", "超时不算失败数据：拿不到锁返回退出码 2 并说明谁在写，调用方稍后重试，不许盲写第二遍"),
     ("W09", "写入前身份门：台账根有身份卡就核对实例与路径，不符返回退出码 5 拒绝写入；无卡的旧台账放行"),
+    ("W10", "权限异常不裸抛：拿锁/写盘遇 PermissionError，友好提示并返回退出码 6；Linux·mac 真正闸门是目录权限/ACL，文件只读位（chmod 444）挡不住 os.replace"),
 ]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -227,6 +228,16 @@ def instance_gate():
         return True, u"身份门跳过（%s）" % e
 
 
+def permission_failed(target, err):
+    """权限错误统一收口：不裸抛 Traceback，给可执行提示并返回规范退出码 6。"""
+    say(u"[权限拒绝] 系统不让写这个位置：%s" % err)
+    say(u"           这不是数据错误、也不是参数错：本进程对目标目录没有写权限，本次没写、原文件完好。")
+    say(u"           Linux/mac 上真正的闸门是「目录权限/ACL」——文件只读位（chmod 444）挡不住 os.replace，")
+    say(u"           因为替换是目录级操作；要拦写得把目录设为只读（chmod 555）或配 ACL。")
+    say(u"           先在系统规则窗核对目录权限、或换到可写目录，改好再重跑；原样重跑不会成功。")
+    return 6
+
+
 def do_read(target):
     if not os.path.exists(target):
         say(u"[停] 目标不存在：%s" % target)
@@ -243,14 +254,14 @@ def do_write(target, who, action, transform, dry):
         say(u"           先在系统窗核对实例身份，不许把数据写进别的目录。")
         return 5
     lock = FileLock(target)
-    if not lock.acquire():
-        holder = lock.holder()
-        say(u"[锁被占] %s 正被写入%s" % (os.path.basename(target),
-                                   (u"（%s）" % holder) if holder else u""))
-        say(u"         这不是数据错误：本次没写、原文件完好。等一会儿重跑同一条命令即可。")
-        say(u"         禁止绕过本脚本直接改文件——那样锁就不生效了（第 33 条）。")
-        return 2
     try:
+        if not lock.acquire():
+            holder = lock.holder()
+            say(u"[锁被占] %s 正被写入%s" % (os.path.basename(target),
+                                       (u"（%s）" % holder) if holder else u""))
+            say(u"         这不是数据错误：本次没写、原文件完好。等一会儿重跑同一条命令即可。")
+            say(u"         禁止绕过本脚本直接改文件——那样锁就不生效了（第 33 条）。")
+            return 2
         write_holder(lock, who or u"未署名", action)
         before = rd_text(target) if os.path.exists(target) else u""
         before_sha = sha12(target) if os.path.exists(target) else u""
@@ -269,6 +280,8 @@ def do_write(target, who, action, transform, dry):
         say(u"[已写] %s｜%s｜%d 字节｜sha12 %s" % (os.path.basename(target), action, nbytes, after_sha))
         say(u"       写前 sha12 %s → 写后 %s" % (before_sha or u"—", after_sha))
         return 0
+    except PermissionError as e:
+        return permission_failed(target, e)
     finally:
         lock.release()
 
@@ -378,13 +391,45 @@ def run_selftest():
     ok5 = ok5a and (not ok5b)
     say(u"案例5 身份门路径不符拒绝写入：%s" % (u"过" if ok5 else u"不合格"))
 
+    # 案例6 权限错误不裸抛：PermissionError 被捕获、返回退出码 6（不出现 Traceback）
+    d6 = os.path.join(d, u"权限子目录")
+    os.makedirs(d6)
+    _old_led6 = LEDGER
+    LEDGER = d6
+    _modself = sys.modules[__name__]
+    _orig_lock_cls = _modself.FileLock
+
+    class _BoomLock(FileLock):
+        def acquire(self):
+            raise PermissionError(13, u"Permission denied")
+
+        def release(self):
+            self.fh = None
+
+    _modself.FileLock = _BoomLock
+    rc6 = do_write(os.path.join(d6, u"x.md"), u"窗3", u"测试",
+                   lambda b: b + u"一行\n", False)
+    _modself.FileLock = _orig_lock_cls
+    ok6 = (rc6 == 6)
+
+    # 非 Windows：真实只读目录（chmod 555）端到端验证
+    if os.name != "nt":
+        ro = os.path.join(d6, u"只读目录")
+        os.makedirs(ro)
+        os.chmod(ro, 0o555)
+        rc_real = do_write(os.path.join(ro, u"y.md"), u"窗3", u"测试",
+                           lambda b: b + u"二行\n", False)
+        os.chmod(ro, 0o755)
+        ok6 = ok6 and (rc_real == 6)
+    LEDGER = _old_led6
+    say(u"案例6 权限异常优雅捕获返回退出码6：%s" % (u"过" if ok6 else u"不合格"))
+
     try:
-        for f in os.listdir(d):
-            os.remove(os.path.join(d, f))
-        os.rmdir(d)
+        import shutil
+        shutil.rmtree(d, ignore_errors=True)
     except Exception:
         pass
-    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6) else 1
 
 
 def main():
@@ -443,12 +488,12 @@ def main():
             return 5
         lock_holder = FileLock(target, timeout=lock_timeout)
         # 复用 do_write 的逻辑，但允许自定义超时
-        if not lock_holder.acquire():
-            say(u"[锁被占] %s 正被写入%s" % (os.path.basename(target),
-                                       (u"（%s）" % lock_holder.holder()) if lock_holder.holder() else u""))
-            say(u"         本次没写、原文件完好。稍后重跑同一条命令即可；禁止绕过脚本直接改。")
-            return 2
         try:
+            if not lock_holder.acquire():
+                say(u"[锁被占] %s 正被写入%s" % (os.path.basename(target),
+                                           (u"（%s）" % lock_holder.holder()) if lock_holder.holder() else u""))
+                say(u"         本次没写、原文件完好。稍后重跑同一条命令即可；禁止绕过脚本直接改。")
+                return 2
             write_holder(lock_holder, who or u"未署名", u"追加一行")
             before = rd_text(target) if os.path.exists(target) else u""
             before_sha = sha12(target) if os.path.exists(target) else u""
@@ -463,6 +508,8 @@ def main():
             say(u"[已写] %s｜追加一行｜%d 字节｜sha12 %s" % (os.path.basename(target), nbytes, after_sha))
             say(u"       写前 sha12 %s → 写后 %s" % (before_sha or u"—", after_sha))
             return 0
+        except PermissionError as e:
+            return permission_failed(target, e)
         finally:
             lock_holder.release()
 
