@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R29"
+VERSION = "R30"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1181,6 +1181,33 @@ if not _m50:
         _m50.append(u"飞书建表自测跑不起来：%s" % _e50)
 add(u"㊿", u"飞书五表一次建齐与回读校验（R2.9.15）", not _m50,
     u"脚本/口令/校验齐且自测通过" if not _m50 else u"；".join(_m50))
+
+# ---------- ㊿·b 教材照片识别与自动回填（R2.9.16）----------
+_m51 = []
+_bk = os.path.join(ROOT, "scripts", u"教材识别.py")
+_bks = rd(_bk) if os.path.exists(_bk) else u""
+if not _bks:
+    _m51.append(u"缺 scripts/教材识别.py")
+else:
+    for _kw, _label in ((u"--plan", u"教材识别缺 --plan"), (u"--verify", u"教材识别缺 --verify"),
+                        (u"--apply", u"教材识别缺 --apply"),
+                        (u"apply_fill", u"教材识别缺回填函数")):
+        if _kw not in _bks:
+            _m51.append(_label)
+if u"教材识别.py" not in _sw:
+    _m51.append(u"话术缺教材识别.py 拍照识别口令")
+if u"教材识别.py" not in _sks:
+    _m51.append(u"SKILL 缺第 51 条 ⑨ 教材识别")
+if not _m51:
+    try:
+        _r51 = subprocess.run([sys.executable, _bk, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=180)
+        if _r51.returncode != 0:
+            _m51.append(u"教材识别自测不通（退码 %d）" % _r51.returncode)
+    except Exception as _e51:
+        _m51.append(u"教材识别自测跑不起来：%s" % _e51)
+add(u"㊿·b", u"教材照片识别版次印次与自动回填（R2.9.16）", not _m51,
+    u"脚本/口令/回填齐且自测通过" if not _m51 else u"；".join(_m51))
 
 p = f = k = 0
 for no, name, st, detail in R:
