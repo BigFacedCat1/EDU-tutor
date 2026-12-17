@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 实例身份校验（instance identity gate）
-VERSION: R1（R2.9.0，2026-12-15）
+VERSION: R2（R2.9.19，2026-12-17）
 
 它解决什么：
   第 52 条定了「唯一调度机」，但机器上还没有任何东西能证明「这一组五表、这五条定时、
@@ -14,6 +14,14 @@ VERSION: R1（R2.9.0，2026-12-15）
     · 技能目录、台账目录、飞书 Base、五表、五条定时、备份目标，全部登记在卡上；
     · 路径不符、ID 被改、同一 Base 被两个实例占用，一律阻断写入。
 
+R2（R2.9.19）加固四件事：
+  ① 身份卡状态拆成四段：tables_bound / tasks_registered / acceptance_passed / active，
+     全部由脚本从卡内字段与《_真机验收.json》派生；五表绑完只算 tables_bound，不等于系统完成。
+  ② 飞书侧全局唯一登记：--registry-plan 出登记口令，窗口在飞书全局登记表「实例登记」落行后
+     回读 _实例登记回读.json，--bind-feishu 必须带 --registry-readback 才放行，不再只信本机索引。
+  ③ 真机验收三环节（加载/标记/出结论）都核对验收档 instance_id 与身份卡一致；验收结论回写本卡 state。
+  ④ 总报告逐项核对回执/验收档/备份 manifest 的 instance_id，跨实例一律拒绝计入。
+
 诚实的边界（与第 33 条一致）：
   走脚本的写入会被身份门拦住；直接用编辑器改文件，技术上拦不住。
   所以对外定性仍是「协作约定，非技术隔离」；本脚本保证的是——
@@ -21,8 +29,11 @@ VERSION: R1（R2.9.0，2026-12-15）
 
 用法：
   python scripts\\实例校验.py --ledger "D:\\学情台账" --check
+  python scripts\\实例校验.py --ledger "D:\\学情台账" --check --require-active
+  python scripts\\实例校验.py --ledger "D:\\学情台账" --registry-plan --base-id "bascn..."
   python scripts\\实例校验.py --ledger "D:\\学情台账" --bind-feishu --base-id "bascn..."
       --table 学习记录=tblxxx --table 错题=tblyyy ...
+      --registry-readback "D:\\学情台账\\_实例登记回读.json"
   python scripts\\实例校验.py --ledger "D:\\学情台账" --bind-cron --cron E=jobxxx ...
   python scripts\\实例校验.py --ledger "D:\\学情台账" --bind-backup --to "E:\\家教备份"
   python scripts\\实例校验.py --rules
@@ -38,23 +49,40 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R1"
+VERSION = "R2"
 CARD_NAME = u"_实例身份卡.json"
 SCHEMA = "edu-instance-card/v1"
 INDEX_NAME = u"_实例登记索引.json"
 FIVE_TABLE_SLOTS = (u"学习记录", u"错题", u"周月检", u"校考", u"教材")
 FIVE_CRON_SLOTS = (u"E", u"A", u"B", u"C", u"D")
+REQUIRED_CRON_SLOTS = (u"E", u"A", u"B", u"C")
+STATE_KEYS = (u"tables_bound", u"tasks_registered", u"acceptance_passed", u"active")
+STATE_CODES = {u"tables_bound": "tables_bound", u"tasks_registered": "tasks_registered",
+               u"acceptance_passed": "acceptance_passed", u"active": "active"}
+REAL_STATE_NAME = u"_真机验收.json"
+
+REG_SCHEMA = "edu-instance-registry/v1"
+REG_PLAN_SCHEMA = "edu-instance-registry-plan/v1"
+REG_PLAN_MD = u"_实例登记口令.md"
+REG_PLAN_JSON = u"_实例登记计划.json"
+REG_READBACK_DEF = u"_实例登记回读.json"
+REG_BASE_NAME = u"大脸猫 AI 家教 · 实例登记（全局唯一）"
+REG_TABLE_NAME = u"实例登记"
+REG_FIELDS = [u"实例ID", u"Base Token", u"状态", u"登记日期", u"备注"]
+REG_ACTIVE = (u"在用", u"active", u"已登记")
 
 RULES = [
     ("I1", "每个实例一个唯一 ID：首次安装生成，格式 EDU-xxxxxxxx，之后不许改"),
     ("I2", "技能目录、台账目录、飞书 Base、五表、五条定时、备份目标，全部登记在身份卡上"),
     ("I3", "写入前核对：卡内路径与当前路径不符，立即停止写入，不许「先写再补卡」"),
-    ("I4", "一个飞书 Base 只允许一个实例绑定：第二个实例来绑同一 Base 必须阻断，除非家长显式确认迁移"),
-    ("I5", "五表要么全绑定、要么如实标 partial；不允许只绑两三张就自称装完"),
-    ("I6", "五条定时里 D 可标「未建（家长选择）」，其余四条缺一条即未装完"),
+    ("I4", "一个飞书 Base 只允许一个实例绑定：本机索引与飞书侧全局登记表双重校验，冲突必须阻断"),
+    ("I5", "五表要么全绑定、要么如实标 partial；五表齐只算 tables_bound，不等于系统完成（active）"),
+    ("I6", "五条定时里 D 可标「未建（家长选择）」，其余四条缺一条即 tasks_registered=false"),
     ("I7", "实例 ID 被篡改、卡格式损坏：校验返回非 0，安装编排据此停下"),
-    ("I8", "本机登记索引记录所有实例与 Base 的对应；跨账号、跨机器的绑定以家长书面回执为准"),
-    ("I9", "诚实边界：直接编辑文件绕过脚本，身份门不生效——定性仍是协作约定，非技术隔离"),
+    ("I8", "飞书全局登记表「实例登记」是跨账号、跨机器的唯一真相：Base Token→实例ID 一行一实例，回读不带回不许绑表"),
+    ("I9", "状态四字段 tables_bound / tasks_registered / acceptance_passed / active 只能由脚本派生；手改成 true 但条件不成立即阻断"),
+    ("I10", "acceptance_passed 只认《_真机验收.json》verdict=pass 且其 instance_id 与身份卡一致；active=前三项全真"),
+    ("I11", "诚实边界：直接编辑文件绕过脚本，身份门不生效——定性仍是协作约定，非技术隔离"),
 ]
 
 
@@ -116,6 +144,11 @@ def valid_instance_id(x):
 
 
 # ---------------- 身份卡 ----------------
+def blank_state():
+    return {"tables_bound": False, "tasks_registered": False,
+            "acceptance_passed": False, "active": False, "updated_at": u""}
+
+
 def card_path(ledger):
     return os.path.join(os.path.abspath(ledger), CARD_NAME)
 
@@ -134,7 +167,20 @@ def blank_card(skill_dir, ledger_dir):
         "cron": dict((k, u"") for k in FIVE_CRON_SLOTS),
         "backup": {"target": u"", "last_manifest": u""},
         "bindings_status": "partial",
+        "state": blank_state(),
     }
+
+
+def ensure_state_shape(card):
+    """旧卡没有 state 字段：内存里补齐骨架（不在这里写盘），兼容 R1 建的历史卡。"""
+    st = card.get("state")
+    if not isinstance(st, dict):
+        st = {}
+    for k in STATE_KEYS:
+        st[k] = bool(st.get(k))
+    st.setdefault("updated_at", u"")
+    card["state"] = st
+    return st
 
 
 def ensure_card(ledger, skill_dir):
@@ -160,10 +206,91 @@ def load_card(ledger):
         return None, u"身份卡格式损坏（%s）：不许手工补 JSON，重跑安装编排 --force-step S3" % e
     if not isinstance(card, dict):
         return None, u"身份卡内容不是对象"
+    ensure_state_shape(card)
     return card, u""
 
 
-# ---------------- 本机登记索引 ----------------
+# ---------------- 状态四字段（全部派生，不许手写） ----------------
+def acceptance_state(ledger):
+    """读《_真机验收.json》：(verdict, instance_id, state或None)。"""
+    p = os.path.join(os.path.abspath(ledger), REAL_STATE_NAME)
+    if not os.path.exists(p):
+        return u"", u"", None
+    try:
+        st = json.loads(rd(p))
+    except Exception:
+        return u"", u"", None
+    if not isinstance(st, dict):
+        return u"", u"", None
+    return (st.get("verdict") or u""), (st.get("instance_id") or u""), st
+
+
+def compute_state(card, ledger):
+    """四段状态唯一派生口：五表齐≠系统完成。"""
+    feishu = card.get("feishu") or {}
+    tables = feishu.get("tables") or {}
+    tables_bound = bool((feishu.get("base_id") or u"").strip()) and \
+        all((tables.get(k) or u"").strip() for k in FIVE_TABLE_SLOTS)
+    cron = card.get("cron") or {}
+    tasks_registered = all((cron.get(k) or u"").strip() for k in REQUIRED_CRON_SLOTS)
+    verdict, r_iid, r_state = acceptance_state(ledger)
+    acceptance_passed = bool(r_state is not None and verdict == "pass"
+                             and r_iid == (card.get("instance_id") or u""))
+    active = bool(tables_bound and tasks_registered and acceptance_passed)
+    return {
+        "tables_bound": bool(tables_bound),
+        "tasks_registered": bool(tasks_registered),
+        "acceptance_passed": bool(acceptance_passed),
+        "active": active,
+        "updated_at": now(),
+    }
+
+
+def sync_state(card, ledger):
+    """按实际绑定与验收档刷新卡内 state（返回 state，不落盘）。"""
+    old = card.get("state") or {}
+    st = compute_state(card, ledger)
+    # updated_at 只在真变了或从未有过时改，避免每次 --check 都漂时间戳
+    changed = any(bool(old.get(k)) != st[k] for k in STATE_KEYS) or not old.get("updated_at")
+    if not changed and old.get("updated_at"):
+        st["updated_at"] = old.get("updated_at")
+    card["state"] = st
+    return st
+
+
+def refresh_state(ledger):
+    """读卡→刷新 state→落盘。返回 (card, state, err)。"""
+    card, err = load_card(ledger)
+    if err:
+        return None, None, err
+    st = sync_state(card, ledger)
+    wr(card_path(ledger), json.dumps(card, ensure_ascii=False, indent=2))
+    return card, st, u""
+
+
+def state_lines(st):
+    """给窗口/家长看的状态行。"""
+    yn = lambda b: (u"是" if b else u"否")
+    return [
+        u"五表已绑定（tables_bound）：%s" % yn(st.get("tables_bound")),
+        u"定时已登记（tasks_registered）：%s" % yn(st.get("tasks_registered")),
+        u"真机验收通过（acceptance_passed）：%s" % yn(st.get("acceptance_passed")),
+        u"系统已激活（active）：%s" % yn(st.get("active")),
+    ]
+
+
+def state_missing(st):
+    miss = []
+    if not st.get("tables_bound"):
+        miss.append(u"五表绑定")
+    if not st.get("tasks_registered"):
+        miss.append(u"四条主定时登记")
+    if not st.get("acceptance_passed"):
+        miss.append(u"真机验收 PASS")
+    return miss
+
+
+# ---------------- 本机登记索引（辅助手段，不再是唯一真相） ----------------
 def index_path():
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     d = os.path.join(base, u"edu-tutor")
@@ -188,11 +315,15 @@ def save_index(idx):
 
 
 def register_in_index(card):
-    """把本实例登记到本机索引。同一 instance_id 只更新不新增；
-    同一 base_id 被别的实例占用时返回冲突。"""
+    """把本实例登记到本机索引。先查冲突再落行：同一 instance_id 只更新不新增；
+    同一 base_id 被别的实例占用时返回冲突（包括自己改绑到别人 Base 的情况）。"""
     idx = load_index()
     iid = card.get("instance_id")
     base_id = (card.get("feishu") or {}).get("base_id") or u""
+    for row in idx["instances"]:
+        if base_id and row.get("base_id") == base_id and row.get("instance_id") != iid:
+            return (u"Base 已被实例 %s 占用：一个飞书 Base 不许同时绑两个孩子。"
+                    u"若这是同一孩子换机迁移，请在系统窗显式说「确认迁移」再绑定" % row.get("instance_id"))
     for row in idx["instances"]:
         if row.get("instance_id") == iid:
             row["base_id"] = base_id
@@ -200,15 +331,152 @@ def register_in_index(card):
             row["updated"] = now()
             save_index(idx)
             return u""
-    for row in idx["instances"]:
-        if base_id and row.get("base_id") == base_id and row.get("instance_id") != iid:
-            return (u"Base 已被实例 %s 占用：一个飞书 Base 不许同时绑两个孩子。"
-                    u"若这是同一孩子换机迁移，请在系统窗显式说「确认迁移」再绑定" % row.get("instance_id"))
     idx["instances"].append({"instance_id": iid, "base_id": base_id,
                              "ledger_dir": card.get("ledger_dir"),
                              "created": now(), "updated": now()})
     save_index(idx)
     return u""
+
+
+# ---------------- 飞书侧全局唯一登记 ----------------
+def _row_val(row, *keys):
+    for k in keys:
+        if k in row:
+            v = row.get(k)
+            return (u"" if v is None else str(v)).strip()
+    return u""
+
+
+def _row_base(row):
+    return _row_val(row, u"Base Token", u"BaseToken", u"base_id", u"base token")
+
+
+def _row_iid(row):
+    return _row_val(row, u"实例ID", u"实例 ID", u"instance_id")
+
+
+def _row_active(row):
+    return _row_val(row, u"状态", u"status") in REG_ACTIVE
+
+
+def build_registry_plan(card, base_id):
+    return {
+        "schema": REG_PLAN_SCHEMA,
+        "generated_at": now(),
+        "instance_id": card.get("instance_id") or u"",
+        "base_id": base_id,
+        "registry_base_name": REG_BASE_NAME,
+        "registry_table_name": REG_TABLE_NAME,
+        "fields": list(REG_FIELDS),
+        "readback_file": REG_READBACK_DEF,
+        "verify_cmd": (u'python scripts\\实例校验.py --ledger "<台账>" --bind-feishu --base-id %s '
+                       u'--table 学习记录=<id> --table 错题=<id> --table 周月检=<id> '
+                       u'--table 校考=<id> --table 教材=<id> --registry-readback "<台账>\\%s"'
+                       % (base_id, REG_READBACK_DEF)),
+    }
+
+
+def build_registry_plan_text(plan):
+    iid, base = plan["instance_id"], plan["base_id"]
+    L = [u"# 实例全局登记 · 口令（整段复制到「大脸猫 AI 家教系统」窗执行）", u"",
+         u"> 生成：%s ｜ 实例 %s ｜ Base %s" % (plan["generated_at"], iid, base),
+         u"> 飞书全局登记表是跨机器、跨账号的唯一真相；本机索引只是辅助，不算数。", u"",
+         u"```text",
+         u"任务：飞书侧实例全局登记（Base Token ↔ 实例ID 全局唯一）", u"",
+         u"1. 用飞书多维表格连接器打开全局登记 Base「%s」；没有就新建一个（所有家庭共用这一个登记 Base）。" % REG_BASE_NAME,
+         u"2. 在里面建/复用表「%s」，字段固定五个：%s。" % (REG_TABLE_NAME, u"｜".join(REG_FIELDS)),
+         u"3. 回读整张表全部行，先查冲突：",
+         u"   - 若已有别的实例（实例ID ≠ %s）状态为「在用」且 Base Token = %s → 立刻停止，回「全局登记冲突」，不许继续。" % (iid, base),
+         u"   - 若本实例 %s 已有一行但 Base Token 不是 %s 且状态为「在用」→ 停止，回「需显式迁移」。" % (iid, base),
+         u"4. 无冲突则落行：本实例已有行 → 把该行 Base Token 改为 %s、状态 改为「在用」、登记日期 改为今天；" % base,
+         u"   没有行 → 追加一行：实例ID=%s ｜ Base Token=%s ｜ 状态=在用 ｜ 登记日期=<今天 YYYY-MM-DD> ｜ 备注=" % (iid, base),
+         u"5. 再回读整张登记表全部行，写入台账目录 %s，格式：" % REG_READBACK_DEF,
+         u'   {"schema":"%s","registry_base_id":"<登记Base ID>","registry_table_id":"<登记表 ID>","read_at":"YYYY-MM-DD HH:MM:SS","rows":[{"实例ID":"%s","Base Token":"%s","状态":"在用","登记日期":"YYYY-MM-DD"}]}' % (REG_SCHEMA, iid, base),
+         u"6. 带着这份回读去绑定五表（不带 --registry-readback 会被阻断）：",
+         u"   " + plan["verify_cmd"],
+         u"```", u""]
+    return u"\n".join(L)
+
+
+def load_registry_readback(path):
+    if not path or not os.path.exists(path):
+        return None, u"读不到飞书侧全局登记回读：%s（先跑 --registry-plan 照口令登记并回读）" % (path or u"（未提供）")
+    try:
+        rb = json.loads(rd(path))
+    except Exception as e:
+        return None, u"全局登记回读 JSON 损坏：%s" % e
+    if not isinstance(rb, dict):
+        return None, u"全局登记回读不是 JSON 对象"
+    return rb, u""
+
+
+def check_registry(rb, instance_id, base_id):
+    """核对飞书侧全局登记回读：返回问题列表（空=通过）。"""
+    probs = []
+    if not isinstance(rb, dict):
+        return [u"全局登记回读不是对象"]
+    if rb.get("schema") != REG_SCHEMA:
+        probs.append(u"全局登记回读 schema 不是 %s（实得 %r）" % (REG_SCHEMA, rb.get("schema")))
+    if not (rb.get("registry_base_id") or u"").strip():
+        probs.append(u"全局登记回读缺 registry_base_id（无法证明读的是那张全局登记表）")
+    if not (rb.get("registry_table_id") or u"").strip():
+        probs.append(u"全局登记回读缺 registry_table_id")
+    rows = rb.get("rows")
+    if not isinstance(rows, list):
+        probs.append(u"全局登记回读缺 rows 列表")
+        return probs
+    mine, conflict = [], False
+    for row in rows:
+        if not isinstance(row, dict):
+            probs.append(u"登记表有一行不是对象")
+            continue
+        rid = _row_iid(row)
+        rbase = _row_base(row)
+        act = _row_active(row)
+        if not rid:
+            probs.append(u"登记表有一行缺「实例ID」")
+            continue
+        if not valid_instance_id(rid):
+            probs.append(u"登记表有非法实例ID：%s" % rid)
+        if act and rbase and base_id and rbase == base_id and rid != instance_id:
+            probs.append(u"飞书全局登记冲突：Base %s 已被实例 %s 占用（一个 Base 只许一个实例）"
+                         % (base_id, rid))
+            conflict = True
+        if act and rid == instance_id and rbase and base_id and rbase != base_id:
+            probs.append(u"飞书全局登记冲突：本实例 %s 已登记在用别的 Base %s，需显式迁移"
+                         % (instance_id, rbase))
+            conflict = True
+        if rid == instance_id:
+            mine.append(row)
+    if not mine:
+        probs.append(u"飞书全局登记表里没有本实例 %s 的登记行（先在飞书侧登记再回读）" % instance_id)
+    elif not conflict:
+        ok_mine = [m for m in mine if _row_base(m) == base_id and _row_active(m)]
+        if not ok_mine:
+            probs.append(u"飞书全局登记表里本实例 %s 的行没有指向当前 Base %s 且状态为「在用」"
+                         % (instance_id, base_id))
+    return probs
+
+
+def do_registry_plan(ledger):
+    card, err = load_card(ledger)
+    if err:
+        say(u"[阻断] " + err)
+        return 4
+    base_id = arg("--base-id", u"") or ((card.get("feishu") or {}).get("base_id") or u"")
+    if not base_id:
+        say(u"缺 --base-id（飞书 Base 建好后先给 ID，才能登记）")
+        return 3
+    plan = build_registry_plan(card, base_id)
+    wr(os.path.join(os.path.abspath(ledger), REG_PLAN_JSON),
+       json.dumps(plan, ensure_ascii=False, indent=2))
+    md = os.path.join(os.path.abspath(ledger), REG_PLAN_MD)
+    wr(md, build_registry_plan_text(plan))
+    say(u"全局登记口令：%s" % md)
+    say(u"登记 Base：%s ｜ 表：%s ｜ 实例 %s ↔ Base %s"
+        % (REG_BASE_NAME, REG_TABLE_NAME, card.get("instance_id"), base_id))
+    say(u"下一步：在系统规则窗照口令登记并回读 %s，再 --bind-feishu 带 --registry-readback。" % REG_READBACK_DEF)
+    return 0
 
 
 # ---------------- 校验 ----------------
@@ -238,10 +506,8 @@ def validate(card, skill_dir, ledger_dir):
     # 定时只在「绑定收尾（complete）」时才要求齐：partial 是安装早期，定时本来就还没建，
     # 拿新卡就要求四条定时齐，等于让新装机器第一步就 FAIL。
     if card.get("bindings_status") == "complete":
-        for k in FIVE_CRON_SLOTS:
+        for k in REQUIRED_CRON_SLOTS:
             v = cron.get(k) or u""
-            if k == u"D":
-                continue   # D 可空（家长选择不建）
             if not v:
                 probs.append(u"定时 %s 未登记：四条主定时缺一条即未装完" % k)
 
@@ -249,6 +515,13 @@ def validate(card, skill_dir, ledger_dir):
     want_complete = bool(feishu.get("base_id")) and len(filled_t) == len(FIVE_TABLE_SLOTS)
     if want_complete and status != "complete":
         probs.append(u"五表已齐但状态仍标 partial：绑定完成后由 --bind-feishu 置 complete")
+
+    # 状态四字段只许派生：自称 true 但实际不成立 = 手改，阻断
+    claimed = card.get("state") or {}
+    expected = compute_state(card, ledger_dir)
+    for k in STATE_KEYS:
+        if claimed.get(k) and not expected[k]:
+            probs.append(u"身份卡 state.%s 自称 true 但实际不成立：状态由脚本派生，不许手改" % k)
     return (len(probs) == 0), probs
 
 
@@ -270,34 +543,62 @@ def do_bind_feishu(ledger, skill_dir):
         return 4
     base_id = arg("--base-id", u"") or u""
     account_ref = arg("--account-ref", u"") or u""
+    rb_path = arg("--registry-readback", u"") or u""
     kv = parse_kv(args_repeated("--table"))
     if not base_id:
         say(u"缺 --base-id")
         return 3
-    # 先查冲突，再落卡
+    for k in kv:
+        if k not in FIVE_TABLE_SLOTS:
+            say(u"未知表槽位：%s（合法槽位：%s）" % (k, u"、".join(FIVE_TABLE_SLOTS)))
+            return 3
+
+    # ① 先过飞书侧全局唯一登记：不带回读、回读不全、有冲突 → 一律阻断，卡不动
+    if not rb_path:
+        say(u"[阻断] 缺 --registry-readback：先在飞书全局登记表「%s」登记本实例并回读 %s"
+            u"（口令：--registry-plan --base-id %s）；不再只靠本机索引放行。"
+            % (REG_TABLE_NAME, REG_READBACK_DEF, base_id))
+        return 2
+    rb, rerr = load_registry_readback(rb_path)
+    if rerr:
+        say(u"[阻断] " + rerr)
+        return 2
+    rprobs = check_registry(rb, card.get("instance_id"), base_id)
+    if rprobs:
+        say(u"[阻断] 飞书侧全局登记核对未过，%d 项：" % len(rprobs))
+        for p in rprobs:
+            say(u"  ✗ " + p)
+        return 2
+
+    # ② 再查本机索引与本卡：先备份旧值，冲突时整块回滚
     feishu = card.setdefault("feishu", {})
-    old_base = feishu.get("base_id") or u""
+    old_feishu = json.loads(json.dumps(feishu))
+    old_status = card.get("bindings_status")
+    old_state = card.get("state")
     feishu["base_id"] = base_id
     if account_ref:
         feishu["account_ref"] = account_ref
     tables = feishu.setdefault("tables", dict((k, u"") for k in FIVE_TABLE_SLOTS))
     for k, v in kv.items():
-        if k not in FIVE_TABLE_SLOTS:
-            say(u"未知表槽位：%s（合法槽位：%s）" % (k, u"、".join(FIVE_TABLE_SLOTS)))
-            return 3
         tables[k] = v
     filled = [k for k in FIVE_TABLE_SLOTS if tables.get(k)]
     if len(filled) == len(FIVE_TABLE_SLOTS):
         card["bindings_status"] = "complete"
     conflict = register_in_index(card)
     if conflict:
-        # 回滚本次 base_id 改动，保持卡原样
-        feishu["base_id"] = old_base
+        card["feishu"] = old_feishu
+        card["bindings_status"] = old_status
+        card["state"] = old_state
         say(u"[阻断] " + conflict)
         return 2
+    st = sync_state(card, ledger)
     wr(card_path(ledger), json.dumps(card, ensure_ascii=False, indent=2))
-    say(u"飞书绑定已登记：base %s ｜ 五表 %d/%d ｜ 状态 %s"
+    say(u"飞书绑定已登记：base %s ｜ 五表 %d/%d ｜ 绑定状态 %s"
         % (base_id, len(filled), len(FIVE_TABLE_SLOTS), card["bindings_status"]))
+    for ln in state_lines(st):
+        say(u"  " + ln)
+    if not st.get("active"):
+        say(u"提醒：五表绑完只是 tables_bound，不等于系统完成；还差：" + u"、".join(state_missing(st)))
     return 0
 
 
@@ -313,9 +614,14 @@ def do_bind_cron(ledger):
             say(u"未知定时槽位：%s（合法：%s）" % (k, u"、".join(FIVE_CRON_SLOTS)))
             return 3
         cron[k] = v if v else u"未建（家长选择）"
+    st = sync_state(card, ledger)
     wr(card_path(ledger), json.dumps(card, ensure_ascii=False, indent=2))
     say(u"定时绑定已登记：" + u" ｜ ".join(u"%s=%s" % (k, cron.get(k) or u"—")
                                           for k in FIVE_CRON_SLOTS))
+    for ln in state_lines(st):
+        say(u"  " + ln)
+    if not st.get("active"):
+        say(u"提醒：还差：" + (u"、".join(state_missing(st)) or u"—"))
     return 0
 
 
@@ -343,6 +649,9 @@ def do_check(ledger, skill_dir):
         say(u"[阻断] " + err)
         return 4
     ok, probs = validate(card, skill_dir, ledger)
+    # 状态每次 --check 都按实际重算并落盘：卡上状态永远跟实际绑定/验收一致
+    st = sync_state(card, ledger)
+    wr(card_path(ledger), json.dumps(card, ensure_ascii=False, indent=2))
     say(u"实例：%s" % card.get("instance_id"))
     say(u"台账：%s" % card.get("ledger_dir"))
     feishu = card.get("feishu") or {}
@@ -353,9 +662,18 @@ def do_check(ledger, skill_dir):
     cron = card.get("cron") or {}
     say(u"定时：" + u" ｜ ".join(u"%s:%s" % (k, (cron.get(k) or u"—")[:14])
                                 for k in FIVE_CRON_SLOTS))
+    say(u"")
+    for ln in state_lines(st):
+        say(u"  " + ln)
+    if not st.get("active"):
+        say(u"  系统未激活，还差：" + (u"、".join(state_missing(st)) or u"—"))
     if ok:
         say(u"")
         say(u"身份校验通过：本目录的写入属于实例 %s" % card.get("instance_id"))
+        if "--require-active" in sys.argv and not st.get("active"):
+            say(u"[阻断] --require-active：系统未激活（active=false），还差："
+                + u"、".join(state_missing(st)))
+            return 2
         return 0
     say(u"")
     say(u"[阻断] 身份不符，%d 项：" % len(probs))
@@ -370,20 +688,23 @@ def run_selftest():
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="edu_inst_")
     bad = 0
-    # 把本机登记索引也关进临时目录：自测不许污染真实 LOCALAPPDATA
+    total = 12
     old_localappdata = os.environ.get("LOCALAPPDATA")
     os.environ["LOCALAPPDATA"] = d
+    old_argv = list(sys.argv)
     try:
         led = os.path.join(d, u"学情台账")
         skill = os.path.join(d, u"技能")
         os.makedirs(skill)
 
-        # 案例1 首次建卡：ID 合法、幂等不换 ID
+        # 案例1 首次建卡：ID 合法、幂等不换 ID、state 四段齐全且全为 false
         c1, created = ensure_card(led, skill)
         iid = c1["instance_id"]
         c1b, created_b = ensure_card(led, skill)
-        ok1 = created and (not created_b) and valid_instance_id(iid) and c1b["instance_id"] == iid
-        say(u"案例1 建卡且幂等不换 ID：%s（%s）" % (u"过" if ok1 else u"不合格", iid))
+        st1 = c1.get("state") or {}
+        ok1 = (created and (not created_b) and valid_instance_id(iid)
+               and c1b["instance_id"] == iid and all(st1.get(k) is False for k in STATE_KEYS))
+        say(u"案例1 建卡且幂等不换 ID、状态四段全 false：%s（%s）" % (u"过" if ok1 else u"不合格", iid))
         bad += 0 if ok1 else 1
 
         # 案例2 新卡（未绑定）路径一致时校验应过
@@ -417,8 +738,7 @@ def run_selftest():
         say(u"案例5 五表绑一半被阻断：%s" % (u"过" if ok5 else u"不合格"))
         bad += 0 if ok5 else 1
 
-        # 案例6 同一 Base 被两个实例占用：登记索引必须报冲突
-        # 先让第一个实例合法占用 bascn0001 并登记，再让 c6 来抢同一个 Base
+        # 案例6 同一 Base 被两个实例占用：本机索引必须报冲突
         c_occ = json.loads(json.dumps(c1))
         c_occ["feishu"]["base_id"] = u"bascn0001"
         for k in FIVE_TABLE_SLOTS:
@@ -435,27 +755,99 @@ def run_selftest():
         say(u"案例6 同 Base 跨实例冲突被点名：%s" % (u"过" if ok6 else u"不合格"))
         bad += 0 if ok6 else 1
 
-        # 案例7 完整绑定后状态 complete、校验通过
+        # 案例7 完整绑定（含定时、D 家长选择不建）校验通过；state 派生 tables/tasks 真、验收假、active 假
         c7 = json.loads(json.dumps(c1))
         c7["feishu"]["base_id"] = u"bascn0002"
         for k in FIVE_TABLE_SLOTS:
             c7["feishu"]["tables"][k] = u"tbl" + k
         c7["bindings_status"] = "complete"
-        for k in (u"E", u"A", u"B", u"C"):
+        for k in REQUIRED_CRON_SLOTS:
             c7["cron"][k] = u"job" + k
         c7["cron"][u"D"] = u"未建（家长选择）"
+        st7 = compute_state(c7, led)
         ok7, probs7 = validate(c7, skill, led)
-        say(u"案例7 完整绑定（D 家长选择不建）校验通过：%s"
+        ok7 = ok7 and st7["tables_bound"] and st7["tasks_registered"] \
+            and (not st7["acceptance_passed"]) and (not st7["active"])
+        say(u"案例7 五表＋定时齐但无验收：五表完成≠系统完成（active=false）：%s"
             % (u"过" if ok7 else u"不合格 " + u"；".join(probs7)))
         bad += 0 if ok7 else 1
 
-        # 案例8 坏卡不许静默重建
-        wr(card_path(led), u"{这不是 json")
-        c8, broken = load_card(led)
-        ok8 = (c8 is None) and u"格式损坏" in broken
-        say(u"案例8 坏卡报损坏而非静默重建：%s" % (u"过" if ok8 else u"不合格"))
+        # 案例8 伪造 state.active=true：validate 必须阻断（状态只许派生）
+        c8 = json.loads(json.dumps(c7))
+        c8["state"] = {"tables_bound": True, "tasks_registered": True,
+                       "acceptance_passed": True, "active": True, "updated_at": now()}
+        ok8, probs8 = validate(c8, skill, led)
+        ok8 = (not ok8) and any(u"state.active 自称 true" in x for x in probs8) \
+            and any(u"state.acceptance_passed 自称 true" in x for x in probs8)
+        say(u"案例8 手改状态自称已激活被阻断：%s" % (u"过" if ok8 else u"不合格"))
         bad += 0 if ok8 else 1
+
+        # 案例9 验收档是别的实例的 PASS：不算本实例验收；换成本实例才 active=true
+        wr(os.path.join(os.path.abspath(led), REAL_STATE_NAME),
+           json.dumps({"schema": "edu-acceptance/v1", "instance_id": u"EDU-otherabc",
+                       "ledger_dir": os.path.abspath(led), "items": {}, "verdict": "pass"},
+                      ensure_ascii=False))
+        st9a = compute_state(c7, led)
+        wr(os.path.join(os.path.abspath(led), REAL_STATE_NAME),
+           json.dumps({"schema": "edu-acceptance/v1", "instance_id": iid,
+                       "ledger_dir": os.path.abspath(led), "items": {}, "verdict": "pass"},
+                      ensure_ascii=False))
+        st9b = compute_state(c7, led)
+        ok9 = (not st9a["acceptance_passed"]) and (not st9a["active"]) \
+            and st9b["acceptance_passed"] and st9b["active"]
+        say(u"案例9 验收档跨实例不认、本实例 PASS 才 active：%s" % (u"过" if ok9 else u"不合格"))
+        bad += 0 if ok9 else 1
+
+        # 案例10 飞书全局登记回读：同 Base 他人占用 → 冲突；缺本实例行 → 点名
+        good_rb = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
+                   "rows": [{"实例ID": iid, "Base Token": u"bascn0002", "状态": u"在用",
+                             "登记日期": "2026-12-17"}]}
+        probs10a = check_registry(good_rb, iid, u"bascn0002")
+        other_rb = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
+                    "rows": [{"实例ID": u"EDU-zzzz2222",
+                              "Base Token": u"bascn0002", "状态": u"在用", "登记日期": "2026-12-17"}]}
+        probs10b = check_registry(other_rb, iid, u"bascn0002")
+        ok10 = (not probs10a) and any(u"已被实例" in x for x in probs10b) \
+            and any(u"没有本实例" in x for x in probs10b)
+        say(u"案例10 全局登记回读：本人登记过、他人占同 Base 冲突：%s"
+            % (u"过" if ok10 else u"不合格 " + u"；".join(probs10a + probs10b)))
+        bad += 0 if ok10 else 1
+
+        # 案例11 bind-feishu 不带 --registry-readback：一律阻断
+        led3 = os.path.join(d, u"台账三")
+        c11, _ = ensure_card(led3, skill)
+        iid11 = c11["instance_id"]
+        sys.argv = ["实例校验.py", "--ledger", led3, "--bind-feishu", "--base-id", u"bascn0003"]
+        for k in FIVE_TABLE_SLOTS:
+            sys.argv += ["--table", k + u"=tbl" + k]
+        rc11 = do_bind_feishu(led3, skill)
+        ok11 = (rc11 == 2) and (json.loads(rd(card_path(led3))).get("feishu", {}).get("base_id") == u"")
+        say(u"案例11 不带全局登记回读绑表被阻断且卡未改：%s" % (u"过" if ok11 else u"不合格"))
+        bad += 0 if ok11 else 1
+
+        # 案例12 带合规登记回读：bind-feishu 成功→tables_bound=true；active 仍 false
+        rb12 = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
+                "rows": [{"实例ID": iid11, "Base Token": u"bascn0003", "状态": u"在用",
+                          "登记日期": "2026-12-17"}]}
+        rbp = os.path.join(led3, REG_READBACK_DEF)
+        wr(rbp, json.dumps(rb12, ensure_ascii=False))
+        sys.argv = ["实例校验.py", "--ledger", led3, "--bind-feishu", "--base-id", u"bascn0003",
+                    "--registry-readback", rbp]
+        for k in FIVE_TABLE_SLOTS:
+            sys.argv += ["--table", k + u"=tbl" + k]
+        rc12 = do_bind_feishu(led3, skill)
+        card12 = json.loads(rd(card_path(led3)))
+        st12 = card12.get("state") or {}
+        ok12 = (rc12 == 0 and st12.get("tables_bound") is True
+                and st12.get("tasks_registered") is False
+                and st12.get("acceptance_passed") is False
+                and st12.get("active") is False
+                and card12.get("bindings_status") == "complete")
+        say(u"案例12 带登记回读绑定成功：tables_bound=true、active 仍 false：%s"
+            % (u"过" if ok12 else u"不合格"))
+        bad += 0 if ok12 else 1
     finally:
+        sys.argv = old_argv
         shutil.rmtree(d, ignore_errors=True)
         if old_localappdata is None:
             os.environ.pop("LOCALAPPDATA", None)
@@ -463,7 +855,8 @@ def run_selftest():
             os.environ["LOCALAPPDATA"] = old_localappdata
 
     say(u"-" * 48)
-    say(u"结论：%s" % (u"全部通过（8/8）" if bad == 0 else u"有 %d 项不通过" % bad))
+    say(u"结论：%s" % (u"全部通过（%d/%d）" % (total, total) if bad == 0
+                      else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 
@@ -485,6 +878,8 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     skill_dir = os.path.dirname(here)
 
+    if "--registry-plan" in sys.argv:
+        return do_registry_plan(ledger)
     if "--bind-feishu" in sys.argv:
         return do_bind_feishu(ledger, skill_dir)
     if "--bind-cron" in sys.argv:

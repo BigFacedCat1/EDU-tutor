@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 真机验收（P0-3：两实例分别完成 T1–T5 真机验收证据）
-VERSION: R1（R2.9.1，2026-12-15）
+VERSION: R2（R2.9.19，2026-12-17）
 
 它解决什么：
   评审 P0-3 要求每台真实机器分别提供十项证据（六窗回执、五表 ID、五条定时回读、
@@ -12,6 +12,13 @@ VERSION: R1（R2.9.1，2026-12-15）
     · 每个实例一份验收单，抬头绑定实例 ID，两个实例互不混用；
     · 每项证据必须粘贴证据原文或截图文件名，没有证据不许标通过；
     · 出机器可读结论：十项（云实例专属项允许 N/A）全过且证据齐，才判 PASS。
+
+R2（R2.9.19）加固：
+  · 加载验收档（load_state_for）、标记（--mark）、出结论（--verdict）三个环节都核对
+    「验收档 instance_id == 身份卡 instance_id」，不一致一律阻断，绝不改写别人的验收档；
+  · --init 遇到已存在但属于别的实例的验收档，阻断而不覆盖；
+  · 每次落盘后同步身份卡 state：verdict=pass 且实例一致才 acceptance_passed=true，
+    再与五表/定时一起派生 active（五表完成≠系统完成）。
 
 诚实边界：脚本能核对「证据位非空、编号齐全」，但证据内容是真是假，仍靠家长与复核人
 现场判断——它防止的是「空口判过」，不是「伪造截图」。
@@ -34,7 +41,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R1"
+VERSION = "R2"
 STATE_NAME = u"_真机验收.json"
 SHEET_NAME = u"_真机验收单.md"
 SCHEMA = "edu-acceptance/v1"
@@ -64,6 +71,8 @@ RULES = [
     ("A6", "写验收档前过实例身份门：台账路径与身份卡不符即拒绝，防止把验收写进别的实例"),
     ("A7", "PASS 之前只许示例数据演练，真实成绩、错题、姓名不许写进五张表"),
     ("A8", "诚实边界：脚本核对证据位非空与编号齐全，证据真假靠现场复核，不防伪造截图"),
+    ("A9", "加载、标记、出结论三环节都核对「验收档 instance_id == 身份卡 instance_id」，不一致阻断；--init 遇到别实例的旧档也不许覆盖"),
+    ("A10", "PASS 回写身份卡 state.acceptance_passed=true（须实例一致）；active 由实例校验.py 与五表/定时一起派生，五表完成≠系统完成"),
 ]
 
 
@@ -98,6 +107,14 @@ def wr(p, text):
         f.write(text)
 
 
+def _inst():
+    try:
+        import importlib
+        return importlib.import_module(u"实例校验")
+    except Exception:
+        return None
+
+
 def state_path(ledger):
     return os.path.join(os.path.abspath(ledger), STATE_NAME)
 
@@ -108,10 +125,8 @@ def sheet_path(ledger):
 
 def load_identity(ledger):
     """复用实例校验模块读身份卡；不静默重建。"""
-    try:
-        import importlib
-        m = importlib.import_module(u"实例校验")
-    except Exception:
+    m = _inst()
+    if m is None:
         return None, u"缺 实例校验.py，无法核对实例身份", None
     card, err = m.load_card(ledger)
     if err:
@@ -138,7 +153,38 @@ def load_state(ledger):
     p = state_path(ledger)
     if not os.path.exists(p):
         return None
-    return json.loads(rd(p))
+    try:
+        return json.loads(rd(p))
+    except Exception:
+        return None
+
+
+def load_state_for(ledger, card):
+    """读验收档并核对实例 ID（R2 新增，加载/标记/出结论三环节共用）。
+    返回 (state, err, code)：
+      · 档不存在或损坏 → (None, 原因, 4)
+      · 档属于别的实例 → (None, 跨实例阻断原因, 2)"""
+    p = state_path(ledger)
+    if not os.path.exists(p):
+        return None, u"验收档不存在：先 --init 生成验收单", 4
+    try:
+        st = json.loads(rd(p))
+    except Exception as e:
+        return None, u"验收档损坏：%s" % e, 4
+    if not isinstance(st, dict):
+        return None, u"验收档内容不是对象", 4
+    cid = (card.get("instance_id") or u"").strip()
+    sid = (st.get("instance_id") or u"").strip()
+    if not sid:
+        return None, u"跨实例阻断：验收档没有记录实例 ID，无法证明属于 %s；先 --init 重建" % cid, 2
+    if sid != cid:
+        return None, (u"跨实例阻断：验收档属于实例 %s，身份卡是 %s；不许在别的实例的验收档上标记或出结论"
+                      % (sid, cid)), 2
+    s_led = st.get("ledger_dir") or u""
+    if s_led and os.path.abspath(s_led) != os.path.abspath(ledger):
+        return None, (u"跨实例阻断：验收档记录的台账路径 %s 与当前 %s 不符"
+                      % (s_led, os.path.abspath(ledger))), 2
+    return st, u"", 0
 
 
 def compute_verdict(state):
@@ -187,10 +233,32 @@ def render_sheet(state):
     return u"\n".join(L)
 
 
-def persist(ledger, state):
+def sync_card_state(ledger):
+    """验收档一有变化就把身份卡 state 重算落盘（acceptance_passed/active 只许派生）。"""
+    m = _inst()
+    if m is None:
+        return None
+    try:
+        card, err = m.load_card(ledger)
+        if err:
+            return None
+        st = m.sync_state(card, ledger)
+        wr(m.card_path(ledger), json.dumps(card, ensure_ascii=False, indent=2))
+        return st
+    except Exception:
+        return None
+
+
+def persist(ledger, state, card=None):
+    """落盘验收档与验收单，并同步身份卡 state。card 给了就再核一次实例 ID。"""
+    if card is not None and (state.get("instance_id") or u"") != (card.get("instance_id") or u""):
+        return (u"跨实例阻断：验收档属于 %s，身份卡是 %s，拒绝落盘"
+                % (state.get("instance_id"), card.get("instance_id")))
     state["verdict"], _ = compute_verdict(state)
     wr(state_path(ledger), json.dumps(state, ensure_ascii=False, indent=2))
     wr(sheet_path(ledger), render_sheet(state))
+    sync_card_state(ledger)
+    return u""
 
 
 # ---------------- 命令 ----------------
@@ -199,12 +267,16 @@ def do_init(ledger):
     if err:
         say(u"[阻断] " + err)
         return 2
-    st = load_state(ledger)
-    if st and st.get("instance_id") == card.get("instance_id"):
-        say(u"验收单已存在（实例 %s），不重置；要重来先手工归档旧档" % card.get("instance_id"))
-        return 0
+    old = load_state(ledger)
+    if old is not None:
+        if old.get("instance_id") == card.get("instance_id"):
+            say(u"验收单已存在（实例 %s），不重置；要重来先手工归档旧档" % card.get("instance_id"))
+            return 0
+        say(u"[阻断] 已有验收档属于另一实例 %s（本机身份卡是 %s）：不许覆盖，先手工归档旧档"
+            % (old.get("instance_id"), card.get("instance_id")))
+        return 2
     st = blank_state(card)
-    persist(ledger, st)
+    persist(ledger, st, card)
     say(u"已生成验收单（实例 %s，十项待验）：%s"
         % (card.get("instance_id"), sheet_path(ledger)))
     return 0
@@ -215,10 +287,10 @@ def do_mark(ledger):
     if err:
         say(u"[阻断] " + err)
         return 2
-    st = load_state(ledger)
-    if st is None:
-        say(u"先 --init 生成验收单")
-        return 4
+    st, serr, code = load_state_for(ledger, card)
+    if serr:
+        say((u"[阻断] " if code == 2 else u"") + serr)
+        return code
     iid = arg("--mark")
     result = arg("--result")
     evidence = arg("--evidence", u"") or u""
@@ -241,25 +313,40 @@ def do_mark(ledger):
         return 2
     st["items"][iid] = {"status": result, "evidence": evidence,
                         "note": note, "updated": now()}
-    persist(ledger, st)
-    say(u"%s 已标 %s；当前结论 %s" % (iid, result, st["verdict"]))
+    perr = persist(ledger, st, card)
+    if perr:
+        say(u"[阻断] " + perr)
+        return 2
+    say(u"%s 已标 %s（实例 %s）；当前结论 %s" % (iid, result, card.get("instance_id"), st["verdict"]))
     return 0
 
 
 def do_verdict(ledger):
-    st = load_state(ledger)
-    if st is None:
-        say(u"先 --init")
-        return 4
+    card, err, _m = load_identity(ledger)
+    if err:
+        say(u"[阻断] " + err)
+        return 2
+    st, serr, code = load_state_for(ledger, card)
+    if serr:
+        say((u"[阻断] " if code == 2 else u"") + serr)
+        return code
     verdict, unresolved = compute_verdict(st)
     st["verdict"] = verdict
-    wr(state_path(ledger), json.dumps(st, ensure_ascii=False, indent=2))
-    wr(sheet_path(ledger), render_sheet(st))
+    perr = persist(ledger, st, card)
+    if perr:
+        say(u"[阻断] " + perr)
+        return 2
+    cst = sync_card_state(ledger) or {}
     say(u"验收结论：%s（实例 %s）" % (verdict, st.get("instance_id")))
+    say(u"身份卡状态：acceptance_passed=%s ｜ active=%s"
+        % (u"是" if cst.get("acceptance_passed") else u"否",
+           u"是" if cst.get("active") else u"否"))
     if unresolved:
         say(u"未关闭：" + u"、".join(unresolved))
         return 2
     say(u"十项证据齐，可在变更日志写「上线」后录入真实数据。")
+    if not cst.get("active"):
+        say(u"提醒：验收通过只是 acceptance_passed；五表绑定与四条主定时登记齐了 active 才为真（五表完成≠系统完成）。")
     return 0
 
 
@@ -269,20 +356,22 @@ def run_selftest():
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="edu_acc_")
     bad = 0
+    total = 10
     old_localappdata = os.environ.get("LOCALAPPDATA")
     os.environ["LOCALAPPDATA"] = d
+    old_argv = list(sys.argv)
     try:
         led = os.path.join(d, u"学情台账")
         skill = os.path.join(d, u"技能")
         os.makedirs(skill)
-        import importlib
-        im = importlib.import_module(u"实例校验")
-        im.ensure_card(led, skill)
+        im = _inst()
+        card0, _ = im.ensure_card(led, skill)
 
-        # 案例1 init 建十项待验
-        st = blank_state(im.load_card(led)[0])
-        ok1 = len(st["items"]) == 10 and st["verdict"] == "incomplete"
-        say(u"案例1 初始化十项待验：%s" % (u"过" if ok1 else u"不合格"))
+        # 案例1 初始化十项待验
+        st = blank_state(card0)
+        ok1 = len(st["items"]) == 10 and st["verdict"] == "incomplete" \
+            and st["instance_id"] == card0["instance_id"]
+        say(u"案例1 初始化十项待验且抬头绑定实例 ID：%s" % (u"过" if ok1 else u"不合格"))
         bad += 0 if ok1 else 1
 
         # 案例2 无证据标 pass 必须被 compute_verdict 点名
@@ -326,7 +415,70 @@ def run_selftest():
         ok6 = v6 == "incomplete" and any(u"E06" in x for x in un6)
         say(u"案例6 单项不通过拉低整体：%s" % (u"过" if ok6 else u"不合格"))
         bad += 0 if ok6 else 1
+
+        # ---- R2 新增：三环节核对实例 ID ----
+        led4 = os.path.join(d, u"台账四")
+        card4, _ = im.ensure_card(led4, skill)
+        st4 = blank_state(card4)
+        perr0 = persist(led4, st4, card4)
+        # 把自己验收档的 instance_id 改成别的实例（模拟复制来的档）
+        raw = json.loads(rd(state_path(led4)))
+        raw["instance_id"] = u"EDU-zzzz2222"
+        wr(state_path(led4), json.dumps(raw, ensure_ascii=False, indent=2))
+
+        # 案例7 加载环节：load_state_for 跨实例阻断（code=2）
+        got7, e7, c7 = load_state_for(led4, card4)
+        ok7 = (perr0 == u"") and got7 is None and c7 == 2 and u"跨实例阻断" in e7
+        say(u"案例7 加载环节验收档跨实例被阻断：%s" % (u"过" if ok7 else u"不合格"))
+        bad += 0 if ok7 else 1
+
+        # 案例8 标记环节：do_mark 被阻断且验收档原样不动
+        before = rd(state_path(led4))
+        sys.argv = ["真机验收.py", "--ledger", led4, "--mark", "E01", "--result", "pass",
+                    "--evidence", u"截图"]
+        rc8 = do_mark(led4)
+        ok8 = (rc8 == 2) and rd(state_path(led4)) == before
+        say(u"案例8 标记环节跨实例被阻断且不改档：%s" % (u"过" if ok8 else u"不合格"))
+        bad += 0 if ok8 else 1
+
+        # 案例9 出结论环节：do_verdict 被阻断，不会给别人的档出 PASS
+        sys.argv = ["真机验收.py", "--ledger", led4, "--verdict"]
+        rc9 = do_verdict(led4)
+        ok9 = (rc9 == 2) and json.loads(rd(state_path(led4))).get("verdict") == "incomplete"
+        say(u"案例9 出结论环节跨实例被阻断：%s" % (u"过" if ok9 else u"不合格"))
+        bad += 0 if ok9 else 1
+
+        # 案例10 改回本实例→十项齐→do_verdict 0 且身份卡 acceptance_passed=true；
+        # 五表/定时未齐 active 仍 false；补齐后 refresh_state → active=true（闭环）
+        raw = json.loads(rd(state_path(led4)))
+        raw["instance_id"] = card4["instance_id"]
+        raw["ledger_dir"] = os.path.abspath(led4)
+        for iid in ITEM_IDS:
+            if iid == "E10":
+                raw["items"][iid] = {"status": "na", "evidence": "",
+                                     "note": u"纯本地实例", "updated": now()}
+            else:
+                raw["items"][iid] = {"status": "pass", "evidence": u"证据-" + iid,
+                                     "note": "", "updated": now()}
+        wr(state_path(led4), json.dumps(raw, ensure_ascii=False, indent=2))
+        rc10 = do_verdict(led4)
+        c10 = json.loads(rd(im.card_path(led4)))
+        ok10a = (rc10 == 0 and c10["state"]["acceptance_passed"] is True
+                 and c10["state"]["active"] is False)
+        c10["feishu"]["base_id"] = "bascnDEMO"
+        for k in im.FIVE_TABLE_SLOTS:
+            c10["feishu"]["tables"][k] = "tbl" + k
+        c10["bindings_status"] = "complete"
+        for k in im.REQUIRED_CRON_SLOTS:
+            c10["cron"][k] = "job" + k
+        wr(im.card_path(led4), json.dumps(c10, ensure_ascii=False, indent=2))
+        _c, st10, _e = im.refresh_state(led4)
+        ok10 = ok10a and st10["active"] is True
+        say(u"案例10 本实例 PASS 写回身份卡→补五表定时后 active=true：%s"
+            % (u"过" if ok10 else u"不合格"))
+        bad += 0 if ok10 else 1
     finally:
+        sys.argv = old_argv
         shutil.rmtree(d, ignore_errors=True)
         if old_localappdata is None:
             os.environ.pop("LOCALAPPDATA", None)
@@ -334,7 +486,8 @@ def run_selftest():
             os.environ["LOCALAPPDATA"] = old_localappdata
 
     say(u"-" * 48)
-    say(u"结论：%s" % (u"全部通过（6/6）" if bad == 0 else u"有 %d 项不通过" % bad))
+    say(u"结论：%s" % (u"全部通过（%d/%d）" % (total, total) if bad == 0
+                      else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 
@@ -344,7 +497,7 @@ def main():
         for k, v in RULES:
             say(u"%s  %s" % (k, v))
         say(u"")
-        say(u"一句话：真机动作家长做，脚本只保证「没证据不能判过」。")
+        say(u"一句话：真机动作家长做，脚本只保证「没证据不能判过、不是本实例的档不认」。")
         return 0
     if "--selftest" in sys.argv:
         return run_selftest()

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 教材照片识别与自动回填（四张照 → 结构化识别 → 校验 → 回填两表）
-VERSION: R1（R2.9.16，2026-12-17）
+VERSION: R2（R2.9.19，2026-12-17）
 
 它解决什么：
   教材建档过去靠家长拍完照，再由窗口逐科逐字段口述/手写版次、印次、目录锚点，
@@ -32,10 +32,11 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R1"
+VERSION = "R2"
 PLAN_SCHEMA = "edu-textbook-extract-plan/v1"
 EXTRACT_SCHEMA = "edu-textbook-extract/v1"
 RECEIPT_SCHEMA = "edu-textbook-extract-receipt/v1"
+CARD_NAME = u"_实例身份卡.json"
 PLAN_MD = u"_教材识别口令.md"
 PLAN_JSON = u"_教材识别计划.json"
 RESULT_JSON = u"_教材识别结果.json"
@@ -63,7 +64,20 @@ RULES = [
     ("B05", "回填只补空列、不覆盖已有值；页码锚点按 科目+单元+课 去重追加"),
     ("B06", "脚本不读图不 OCR：识别由窗口 AI 完成，脚本只定口径、验结果、做回填"),
     ("B07", "退出码：0 通过／2 不合格或回填失败／4 文件读不到或参数错"),
+    ("B08", "回执必须带 instance_id（取自身份卡）；没有实例标识的回执总报告不认，拒绝跨实例拼单"),
 ]
+
+
+def read_instance_id(ledger):
+    """取本台账身份卡的实例 ID（只读；没有卡返回空串）。"""
+    p = os.path.join(os.path.abspath(ledger or "."), CARD_NAME)
+    txt = rd(p)
+    if not txt:
+        return u""
+    try:
+        return json.loads(txt).get("instance_id", u"") or u""
+    except Exception:
+        return u""
 
 
 def arg(name, default=None):
@@ -230,17 +244,17 @@ def validate_subject(rec):
     return subj, issues, norm
 
 
-def verify(data):
+def verify(data, instance_id=u""):
     issues_all = []
     if not isinstance(data, dict):
-        return {"schema": RECEIPT_SCHEMA, "status": "fail",
+        return {"schema": RECEIPT_SCHEMA, "instance_id": instance_id, "status": "fail",
                 "issues": [u"结果不是 JSON 对象"], "subjects": {}, "fill_plan": {}}
     if data.get("schema") not in (EXTRACT_SCHEMA, None):
         issues_all.append(u"结果 schema 不符：%r" % data.get("schema"))
     recs = data.get("subjects")
     if not isinstance(recs, list) or not recs:
         issues_all.append(u"结果里没有 subjects 列表")
-        return {"schema": RECEIPT_SCHEMA, "status": "fail",
+        return {"schema": RECEIPT_SCHEMA, "instance_id": instance_id, "status": "fail",
                 "issues": issues_all, "subjects": {}, "fill_plan": {}}
     subjects, seen = {}, set()
     for rec in recs:
@@ -256,6 +270,7 @@ def verify(data):
     fill_plan = build_fill_plan(subjects)
     return {
         "schema": RECEIPT_SCHEMA,
+        "instance_id": instance_id,
         "verified_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "status": "pass" if not issues_all else "fail",
         "issues": issues_all,
@@ -365,6 +380,7 @@ def apply_fill(plan):
 
 def receipt_md(receipt, applied):
     L = [u"# 教材照片识别回执", u"", u"- 校验时间：%s" % receipt.get("verified_at", ""),
+         u"- 实例：%s" % (receipt.get("instance_id") or u"（未取到身份卡实例 ID）"),
          u"- 识别科目：%d 科" % receipt.get("subject_count", 0),
          u"- 结论：%s" % (u"全部通过" if receipt.get("status") == "pass" else u"有不合格项"),
          u""]
@@ -409,7 +425,8 @@ def run_verify():
     except Exception as e:
         print(u"✗ 结果 JSON 损坏：%s" % e)
         return 4
-    receipt = verify(data)
+    out_dir = LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(os.path.abspath(RESULT_P))
+    receipt = verify(data, read_instance_id(out_dir))
     applied = None
     if receipt["status"] == "pass" and APPLY:
         if not LEDGER or not os.path.isdir(LEDGER):
@@ -419,7 +436,6 @@ def run_verify():
         if err:
             print(u"✗ 回填失败：" + err)
             return 2
-    out_dir = LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(os.path.abspath(RESULT_P))
     wr(os.path.join(out_dir, FILL_PLAN_JSON),
        json.dumps(receipt["fill_plan"], ensure_ascii=False, indent=2))
     wr(os.path.join(out_dir, RECEIPT_JSON),
@@ -500,6 +516,12 @@ def run_selftest():
         print(u"案例4 只补空列、二次运行幂等：%s（%s）" %
               (u"过" if ok4 else u"不合格", applied))
         bad += 0 if ok4 else 1
+
+        r5 = verify(good, u"EDU-test2222")
+        ok5 = (r5.get("instance_id") == u"EDU-test2222"
+               and u"EDU-test2222" in receipt_md(r5, None))
+        print(u"案例5 回执带实例 ID 且回执单可见：%s" % (u"过" if ok5 else u"不合格"))
+        bad += 0 if ok5 else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(u"-" * 48)

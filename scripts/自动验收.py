@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 自动验收（一次性定时探针 → 机器校验 → 回写真机验收 E06）
-VERSION: R1（R2.9.17，2026-12-17）
+VERSION: R2（R2.9.19，2026-12-17）
 
 它解决什么：
   真机验收 E06「定时真触发」过去靠人手工建一次性任务、盯着等触发、再手工把结果写进验收单，
@@ -29,10 +29,11 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R1"
+VERSION = "R2"
 PLAN_SCHEMA = "edu-auto-accept-plan/v1"
 READBACK_SCHEMA = "edu-auto-accept-readback/v1"
 RECEIPT_SCHEMA = "edu-auto-accept-receipt/v1"
+CARD_NAME = u"_实例身份卡.json"
 PLAN_MD = u"_自动验收口令.md"
 PLAN_JSON = u"_自动验收计划.json"
 READBACK_JSON = u"_自动验收回读.json"
@@ -49,6 +50,8 @@ RULES = [
     ("C04", "校验通过才回写 E06 到 _真机验收.json 并刷新验收单，缺验收单不硬造"),
     ("C05", "探针是一次性 at 任务，通过后由窗口删除；脚本不直接调定时工具"),
     ("C06", "退出码：0 通过／2 不合格／4 文件读不到或参数错"),
+    ("C07", "回执必须带 instance_id（取自身份卡/计划）；没有实例标识的回执总报告不认，拒绝跨实例拼单"),
+    ("C08", "回写 E06 前核对验收档 instance_id：与回执实例不一致即阻断，不许把探针结果写进别的实例的验收档"),
 ]
 
 
@@ -94,6 +97,18 @@ def make_code():
     return u"".join(rng.choice(CODE_ALPHABET) for _ in range(6))
 
 
+def read_instance_id(ledger):
+    """取本台账身份卡的实例 ID（只读；没有卡返回空串）。"""
+    p = os.path.join(os.path.abspath(ledger or "."), CARD_NAME)
+    txt = rd(p)
+    if not txt:
+        return u""
+    try:
+        return json.loads(txt).get("instance_id", u"") or u""
+    except Exception:
+        return u""
+
+
 def parse_time(s):
     if not s:
         return None
@@ -109,6 +124,7 @@ def build_plan():
     return {
         "schema": PLAN_SCHEMA,
         "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "instance_id": read_instance_id(LEDGER),
         "code": code,
         "marker": MARKER,
         "minutes": MINUTES,
@@ -208,6 +224,11 @@ def mark_e06(receipt):
         return False, u"缺 _真机验收.json（先初始化真机验收），E06 未回写"
     try:
         state = json.loads(rd(sp))
+        rid = receipt.get("instance_id") or u""
+        sid = state.get("instance_id") or u""
+        if rid and sid != rid:
+            return False, (u"跨实例阻断：验收档属于实例 %s，回执属于实例 %s，E06 未回写"
+                           % (sid or u"（空）", rid))
         evidence = u"一次性探针 %s 到点真触发，随机码一致，last_run_time=%s" % (
             receipt["code"], receipt["last_run_time"])
         state["items"]["E06"] = {"status": "pass", "evidence": evidence,
@@ -220,6 +241,7 @@ def mark_e06(receipt):
 
 def receipt_md(receipt, mark_note):
     L = [u"# 自动验收回执", u"", u"- 校验时间：%s" % receipt.get("verified_at", ""),
+         u"- 实例：%s" % (receipt.get("instance_id") or u"（未取到身份卡实例 ID）"),
          u"- 随机码：%s" % receipt.get("code", ""),
          u"- 触发窗口：%s" % receipt.get("window", ""),
          u"- last_run_time：%s" % (receipt.get("last_run_time") or u"—"),
@@ -253,6 +275,7 @@ def run_verify():
     if pp and os.path.exists(pp):
         plan = json.loads(rd(pp))
     issues, receipt = verify(plan, rb)
+    receipt["instance_id"] = read_instance_id(LEDGER) or (plan.get("instance_id") or u"")
     mark_note = u""
     if receipt["status"] == "pass":
         ok, mark_note = mark_e06(receipt)
@@ -337,6 +360,24 @@ def run_selftest():
         ok5 = (not ok5b and u"未回写" in note5)
         print(u"案例5 缺验收单不硬造并如实说明：%s（%s）" % (u"过" if ok5 else u"不合格", note5))
         bad += 0 if ok5 else 1
+
+        # 案例6 回执实例与验收档实例不一致：不许回写 E06
+        st6 = m.blank_state({"instance_id": "EDU-test2222", "ledger_dir": tmp})
+        wr(m.state_path(tmp), json.dumps(st6, ensure_ascii=False, indent=2))
+        rc6 = dict(rc)
+        rc6["instance_id"] = "EDU-otherabc"
+        ok6a, note6 = mark_e06(rc6)
+        st6b = json.loads(rd(m.state_path(tmp)))
+        ok6 = (not ok6a) and u"跨实例阻断" in note6 and st6b["items"]["E06"]["status"] == "pending"
+        print(u"案例6 跨实例回写 E06 被阻断：%s（%s）" % (u"过" if ok6 else u"不合格", note6))
+        bad += 0 if ok6 else 1
+
+        rc6["instance_id"] = "EDU-test2222"
+        ok6c, note6c = mark_e06(rc6)
+        st6c = json.loads(rd(m.state_path(tmp)))
+        ok6d = ok6c and st6c["items"]["E06"]["status"] == "pass"
+        print(u"案例7 同实例回写 E06 正常通过：%s" % (u"过" if ok6d else u"不合格"))
+        bad += 0 if ok6d else 1
     finally:
         LEDGER = old
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 飞书五表一次建齐（建表口令生成 + 字段回读校验）
-VERSION: R1（R2.9.15，2026-12-17）
+VERSION: R2（R2.9.19，2026-12-17）
 
 它解决什么：
   五张飞书表过去靠家长/助手对着话术第五节逐张逐列建，一次只敢确认一张表，
@@ -33,9 +33,10 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R1"
+VERSION = "R2"
 PLAN_SCHEMA = "edu-table-build-plan/v1"
 RECEIPT_SCHEMA = "edu-table-build-receipt/v1"
+CARD_NAME = u"_实例身份卡.json"
 CONTRACT_REL = ("assets", u"五表字段契约.json")
 PLAN_MD = u"_飞书建表口令.md"
 PLAN_JSON = u"_飞书建表计划.json"
@@ -51,6 +52,8 @@ RULES = [
     ("T06", "表键认表名、「表N」或契约 id；五张表缺任意一张即失败"),
     ("T07", "退出码唯一：0 全过／2 有缺或表不齐／4 契约或回读文件读不到或损坏"),
     ("T08", "回执落包外台账 _飞书建表回执.json/.md，可被后续核对读取；不写进技能目录"),
+    ("T09", "回执必须带 instance_id（取自身份卡）；没有实例标识的回执总报告不认，拒绝跨实例拼单"),
+    ("T10", "建完绑定前先在飞书全局登记表「实例登记」登记本实例 Base，并回读 _实例登记回读.json 供 实例校验.py --bind-feishu 核对"),
 ]
 
 # 字段类型建议（仅作建表口令里的提示；契约字段名是唯一硬标准）
@@ -107,6 +110,18 @@ def wr(p, s):
         f.write(s)
 
 
+def read_instance_id(ledger):
+    """取本台账身份卡的实例 ID（只读；没有卡返回空串）。"""
+    p = os.path.join(os.path.abspath(ledger or "."), CARD_NAME)
+    txt = rd(p)
+    if not txt:
+        return u""
+    try:
+        return json.loads(txt).get("instance_id", u"") or u""
+    except Exception:
+        return u""
+
+
 def load_contract():
     p = os.path.join(ROOT, *CONTRACT_REL)
     txt = rd(p)
@@ -143,6 +158,7 @@ def build_plan(contract):
     return {
         "schema": PLAN_SCHEMA,
         "skill_version": contract.get("skill_version", ""),
+        "instance_id": read_instance_id(LEDGER),
         "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "rule": "一次授权建齐五张表与全部字段；第 5 张教材页码对照表首建必建；建完回读字段名再校验",
         "tables": items,
@@ -177,7 +193,8 @@ def build_plan_text(contract, plan):
     L.append(u'   python scripts\\飞书建表.py --verify "<台账路径>\\_飞书建表回读.json" --ledger "<台账路径>"')
     L.append(u"   退出码 2 就把缺的列按清单补齐、再回读再校验，直到 0。")
     L.append(u"6. 校验 0 后在 _共享层变更日志.md 记一行：建表｜日期｜五表建齐｜回读校验通过；")
-    L.append(u"   并把 base_id/table_ids 登记进 _实例身份卡.json（实例校验.py --bind-feishu）。")
+    L.append(u"   再在飞书全局登记表「实例登记」登记本实例与 Base ID（实例校验.py --registry-plan --base-id <Base ID> 出口令），")
+    L.append(u"   回读 _实例登记回读.json 后，再把 base_id/table_ids 登记进 _实例身份卡.json（实例校验.py --bind-feishu 带 --registry-readback）。")
     L.append(u"")
     L.append(u"硬规矩：不许只建三四张就回「建好了」；不许用本地空模板冒充飞书表；不许把字段名写成年头不同的旧名。")
     L.append(u"```")
@@ -195,15 +212,15 @@ def normalize_table_key(key, contract):
     return ""
 
 
-def verify_readback(rb, contract):
-    """回读 JSON 对契约：缺表/缺列阻断，多出字段只提示。返回 receipt dict。"""
+def verify_readback(rb, contract, instance_id=u""):
+    """回读 JSON 对契约：缺表/缺列阻断，多出字段只提示。返回 receipt dict（带实例 ID）。"""
     issues = []
     if not isinstance(rb, dict):
-        return {"schema": RECEIPT_SCHEMA, "status": "fail", "issues": [u"回读不是 JSON 对象"],
-                "tables": {}}
+        return {"schema": RECEIPT_SCHEMA, "instance_id": instance_id, "status": "fail",
+                "issues": [u"回读不是 JSON 对象"], "tables": {}}
     tf = rb.get("table_fields")
     if not isinstance(tf, dict) or not tf:
-        return {"schema": RECEIPT_SCHEMA, "status": "fail",
+        return {"schema": RECEIPT_SCHEMA, "instance_id": instance_id, "status": "fail",
                 "issues": [u"回读里没有 table_fields（没回读就不算建齐）"], "tables": {}}
     mapped = {}
     for k, v in tf.items():
@@ -248,6 +265,7 @@ def verify_readback(rb, contract):
     return {
         "schema": RECEIPT_SCHEMA,
         "skill_version": contract.get("skill_version", ""),
+        "instance_id": instance_id,
         "verified_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "base_id": rb.get("base_id") or "",
         "table_ids": tid_map,
@@ -260,6 +278,7 @@ def verify_readback(rb, contract):
 def receipt_md(receipt):
     L = [u"# 飞书五表建表回执", u"",
          u"- 校验时间：%s" % receipt.get("verified_at", ""),
+         u"- 实例：%s" % (receipt.get("instance_id") or u"（未取到身份卡实例 ID）"),
          u"- Base：%s" % (receipt.get("base_id") or u"（回读未给）"),
          u"- 结论：%s" % (u"五表建齐，字段与契约一致" if receipt.get("status") == "pass"
                         else u"未建齐（见下）"),
@@ -315,8 +334,8 @@ def run_verify():
     except Exception as e:
         print(u"✗ 回读 JSON 损坏：%s" % e)
         return 4
-    receipt = verify_readback(rb, contract)
     out_dir = LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(os.path.abspath(READBACK_P))
+    receipt = verify_readback(rb, contract, read_instance_id(out_dir))
     wr(os.path.join(out_dir, RECEIPT_JSON), json.dumps(receipt, ensure_ascii=False, indent=2))
     wr(os.path.join(out_dir, RECEIPT_MD), receipt_md(receipt))
     if AS_JSON:
@@ -385,6 +404,11 @@ def run_selftest():
            and u"只建三四张" in txt and u"--verify" in txt)
     print(u"案例5 建表口令含五表、一次授权、回读校验：%s" % (u"过" if ok5 else u"不合格"))
     bad += 0 if ok5 else 1
+
+    r6 = verify_readback(full, contract, u"EDU-test2222")
+    ok6 = (r6.get("instance_id") == u"EDU-test2222" and u"EDU-test2222" in receipt_md(r6))
+    print(u"案例6 回执带实例 ID 且回执单可见：%s" % (u"过" if ok6 else u"不合格"))
+    bad += 0 if ok6 else 1
 
     print(u"-" * 48)
     print(u"结论：%s" % (u"全部通过" if bad == 0 else u"有 %d 项不通过" % bad))
