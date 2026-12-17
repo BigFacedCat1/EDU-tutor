@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R33"
+VERSION = "R34"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -170,9 +170,10 @@ add(u"④", u"六窗三句口径", not bad, u"六窗齐" if not bad else u"；".
 
 # ⑤ 台账七件模板
 need = [u"_个人信息核对戳.md", u"_写入锁.md", u"_数据授权与留痕.md", u"_跨窗转交单.md", u"假期预习计划表.md",
-        u"台账目录-同根分档.md", u"五张表空模板.md", u"教材页码对照表.md", u"课时进度.md"]
+        u"台账目录-同根分档.md", u"五张表空模板.md", u"教材页码对照表.md", u"课时进度.md",
+        u"星期课表.md"]
 lost = [n for n in need if not os.path.exists(os.path.join(TPL, n))]
-add(u"⑤", u"台账模板九件", not lost, u"九件齐" if not lost else u"缺：" + u"、".join(lost))
+add(u"⑤", u"台账模板十件", not lost, u"十件齐" if not lost else u"缺：" + u"、".join(lost))
 
 # ⑥ 列名冻结段
 add(u"⑥", u"列名冻结段", has(os.path.join(TPL, u"台账目录-同根分档.md"), u"列名冻结"), u"见台账目录-同根分档.md")
@@ -1008,7 +1009,8 @@ if not os.path.exists(_ic):
 else:
     _t45 = rd(_ic)
     for _need in (u"new_instance_id", u"validate", u"ensure_card", u"register_in_index",
-                  u"compute_state", u"sync_state", u"check_registry", u"--registry-readback"):
+                  u"compute_state", u"sync_state", u"check_registry", u"--registry-readback",
+                  u"slot_map", u"check_tables_readback", u"--tables-readback"):
         if _need not in _t45:
             _m45.append(u"实例校验缺 %s()：身份门不完整" % _need)
     try:
@@ -1016,8 +1018,8 @@ else:
                               text=True, encoding="utf-8", errors="replace", timeout=300)
         if _r45.returncode != 0:
             _m45.append(u"实例校验自测不通（退码 %d）" % _r45.returncode)
-        elif u"全部通过（12/12）" not in (_r45.stdout or u""):
-            _m45.append(u"实例校验回归集未达 12/12")
+        elif u"全部通过（14/14）" not in (_r45.stdout or u""):
+            _m45.append(u"实例校验回归集未达 14/14")
     except Exception as _e45:
         _m45.append(u"跑不起来自测：%s" % _e45)
 # 编排必须把身份卡列进包外清单（CARD_FILE 常量），否则新装机不会建卡
@@ -1036,7 +1038,7 @@ if LED and os.path.isdir(LED):
     except Exception as _e45b:
         _m45.append(u"真台账校验跑不起来：%s" % _e45b)
 add(u"㊺", u"实例身份卡与写入前校验（P0-2）", not _m45,
-    (u"身份门齐（状态四字段＋飞书全局登记）、回归 12/12、真台账 --check 通过" if not _m45
+    (u"身份门齐（状态四字段＋飞书全局登记＋五表槽位映射）、回归 14/14、真台账 --check 通过" if not _m45
      else (u"缺：" + u"；".join(_m45[:3]))))
 
 # ---------- ㊻ 真机验收单（P0-3，R2.9.1 改为十项证据制）----------
@@ -1259,6 +1261,48 @@ if not _m53:
         _m53.append(u"总报告自测跑不起来：%s" % _e53)
 add(u"㊿·d", u"一页式总报告聚合六环节（R2.9.18）", not _m53,
     u"脚本/口径齐且自测通过" if not _m53 else u"；".join(_m53))
+
+# ---------- ㊿·e R2.9.20 八条挂账：新增脚本、六维统计、星期课表、进度线索、闸门口径 ----------
+_m54 = []
+_con_path = os.path.join(ROOT, "assets", u"五表字段契约.json")
+try:
+    _cj = json.loads(rd(_con_path))
+    _sl = _cj.get("table_slots", {}).get("slots", [])
+    _ss = dict((x.get("slot"), x.get("name")) for x in _sl)
+    if _ss.get(u"学习记录") != u"学情档案" or _ss.get(u"错题") != u"错题轻量登记层" \
+            or _ss.get(u"周月检") != u"错题深度追踪层" or _ss.get(u"校考") != u"考卷题库" \
+            or _ss.get(u"教材") != u"教材页码对照表":
+        _m54.append(u"五表契约 table_slots 映射缺或不对")
+    _ls = _cj.get("six_dim_long_stats", {})
+    for _k in (u"维度得分率", u"失分贡献率", u"证据覆盖率", u"未归因值", u"置信度"):
+        if _k not in (_ls.get("fields") or []):
+            _m54.append(u"six_dim_long_stats 缺字段 %s" % _k)
+except Exception as _e54:
+    _m54.append(u"五表字段契约读不到/损坏：%s" % _e54)
+for _nm, _rel, _mark in (
+        (u"六维统计.py", u"全部通过（7/7）", u"维度得分率"),
+        (u"星期课表.py", u"全部通过（6/6）", u"不猜"),
+        (u"进度线索.py", u"全部通过（6/6）", u"昨天没有做课堂答疑")):
+    _sp54 = os.path.join(ROOT, "scripts", _nm)
+    if not os.path.exists(_sp54):
+        _m54.append(u"缺 scripts/%s" % _nm)
+        continue
+    if _mark not in rd(_sp54):
+        _m54.append(u"%s 缺关键口径「%s」" % (_nm, _mark[:12]))
+    try:
+        _r54 = subprocess.run([sys.executable, _sp54, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        if _r54.returncode != 0 or _rel not in (_r54.stdout or u""):
+            _m54.append(u"%s 自测未达 %s（退码 %d）" % (_nm, _rel[-6:-1], _r54.returncode))
+    except Exception as _e54b:
+        _m54.append(u"%s 自测跑不起来：%s" % (_nm, _e54b))
+_en54 = os.path.join(ROOT, "scripts", u"环境检测.py")
+if os.path.exists(_en54):
+    if u"环境检测" not in rd(SK) or u"生产可用" not in rd(SK):
+        _m54.append(u"SKILL 缺「生产可用」闸门口径（第 62 条）")
+add(u"㊿·e", u"R2.9.20 八条挂账（槽位映射/六维统计/课表/进度线索/闸门）", not _m54,
+    u"契约映射与五字段齐、三新脚本自测通过、生产可用闸门在" if not _m54
+    else u"；".join(_m54[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:

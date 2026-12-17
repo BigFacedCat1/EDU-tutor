@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装编排（installer / orchestrator）
-VERSION: R6（R2.9.2，2026-12-15；外部评审 P1-4：Linux 独立部署、显式参数、--check-deploy）
+VERSION: R7（R2.9.20，2026-12-17；第 7 条加固：Linux 子步骤统一透传 --inst，主流程与 --check-deploy 同一守卫）；
+R6（R2.9.2，2026-12-15；外部评审 P1-4：Linux 独立部署、显式参数、--check-deploy）
 用途：把「装一个能用的家教系统」变成一条命令、一条流水线。六步固定顺序：
   S1 环境检测 → S2 监护人授权门 → S3 一次建齐包外文件 → S4 数据目录与加密体检
   → S5 装后自检 → S6 出 T1–T5 真机验收待办单
@@ -28,7 +29,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R6"
+VERSION = "R7"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -74,6 +75,7 @@ PACK_FILES = [
     (u"_跨窗转交单.md", u"_跨窗转交单.md", None),
     (u"家长规则补充.md", u"家长规则补充.md", None),
     (u"课时进度.md", u"课时进度.md", None),
+    (u"星期课表.md", u"星期课表.md", None),
     (u"教材/教材页码对照表.md", u"教材页码对照表.md", None),
     (u"S卷-学期/学习记录卡-S.md", None, u"# 学习记录卡（学期册）\n"),
     (u"S卷-学期/错题库-S.csv", None, CSV_S_HEAD),
@@ -148,6 +150,11 @@ def skill_version():
         return u"unknown"
 
 IS_WINDOWS = (os.name == "nt")
+def is_unix():
+    """Linux/类 Unix（或用 EDU_FORCE_UNIX=1 在开发机上模拟 Linux 守卫做回归）。"""
+    return (os.name != "nt") or bool(os.environ.get("EDU_FORCE_UNIX"))
+# Linux 下需要显式 --inst 透传的子脚本（R2.9.20 第 7 条加固）
+INST_PASS_STEPS = (u"安装自检.py", u"数据目录检查.py", u"真机验收.py")
 LE_LEDGER = arg("--ledger", u"")
 # 技能目录默认按脚本位置推导（ROOT），两个平台都对；显式 --inst 才覆盖。
 # 不再默认 auto_inst()：那套候选路径全是 Windows 形态（USERPROFILE/AppData/...），
@@ -192,12 +199,19 @@ def save_state(st):
 def say(msg):
     print(msg)
 
+def step_args(script_name, args):
+    """Linux 下子步骤必须显式带 --inst：由编排统一透传，不靠子脚本自己猜路径。"""
+    out = list(args)
+    if is_unix() and script_name in INST_PASS_STEPS and "--inst" not in out:
+        out = ["--inst", INST] + out
+    return out
+
 def run_step(script_name, args, label):
     """跑同目录下的子脚本，返回 (ok, detail)。子脚本退出码非 0 一律判失败。"""
     sp = os.path.join(HERE, script_name)
     if not os.path.exists(sp):
         return False, u"缺 scripts/%s" % script_name
-    cmd = [sys.executable, sp] + list(args)
+    cmd = [sys.executable, sp] + step_args(script_name, args)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=1800)
@@ -356,8 +370,10 @@ def s6_acceptance():
     ap = os.path.join(HERE, u"真机验收.py")
     if not os.path.exists(ap):
         return False, u"缺 scripts/真机验收.py：S6 无法生成验收单"
-    r = subprocess.run([sys.executable, ap, "--ledger",
-                        os.path.abspath(LE_LEDGER), "--init"],
+    cmd6 = [sys.executable, ap, "--ledger", os.path.abspath(LE_LEDGER), "--init"]
+    if is_unix():
+        cmd6 += ["--inst", INST]
+    r = subprocess.run(cmd6,
                        capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     if r.returncode != 0:
@@ -378,6 +394,16 @@ STEP_ORDER = [
 def explicit(name):
     return name in sys.argv
 
+def deploy_guard():
+    """Linux 部署守卫的唯一判据：--inst 与 --ledger 都必须显式出现。"""
+    p = []
+    if is_unix():
+        if not explicit("--inst"):
+            p.append(u"Linux 必须显式传 --inst（脚本位置推导仅作兜底，不作正式部署依据）")
+        if not explicit("--ledger"):
+            p.append(u"Linux 必须显式传 --ledger，禁止靠环境变量猜台账路径")
+    return p
+
 def check_deploy():
     """最小部署核对（P1-4）。Windows 与 Linux 各自必须显式确认的参数，一次列清。
     Linux 没显式 --ledger 直接判失败：禁止靠 Windows 环境变量猜路径。"""
@@ -394,12 +420,11 @@ def check_deploy():
             problems.append(u"台账落在技能目录内")
     else:
         say(u"  台账目录 --ledger：（未指定）")
-    # 平台守卫：Linux 必须显式传两个参数，不许猜
-    if not IS_WINDOWS:
-        if not explicit("--inst"):
-            problems.append(u"Linux 必须显式传 --inst（脚本位置推导仅作兜底，不作正式部署依据）")
-        if not explicit("--ledger"):
-            problems.append(u"Linux 必须显式传 --ledger，禁止靠环境变量猜台账路径")
+    # 平台守卫：Linux 必须显式传两个参数，不许猜（deploy_guard 与 main 共用同一判据）
+    if is_unix():
+        for x in deploy_guard():
+            if x not in problems:
+                problems.append(x)
     if problems:
         say(u"")
         say(u"[部署核对未过] %d 项：" % len(problems))
@@ -470,6 +495,28 @@ def do_selftest():
         ok5 = ok5a and ok5b and (iid_first == iid_second)
         print(u"  [5] 身份卡：%s  %s（重跑不换 ID）" % (u"PASS" if ok5 else u"FAIL", iid_first))
         bad += 0 if ok5 else 1
+        # [6][7] Linux 守卫模拟：缺 --inst 必拦；子步骤自动透传 --inst
+        old_argv = list(sys.argv)
+        old_fu = os.environ.get("EDU_FORCE_UNIX")
+        try:
+            os.environ["EDU_FORCE_UNIX"] = "1"
+            sys.argv = ["安装编排.py", "--ledger", tmp]
+            g6 = deploy_guard()
+            ok6 = any(u"--inst" in x for x in g6)
+            print(u"  [6] Linux 缺 --inst 被拦：%s  %s" % (u"PASS" if ok6 else u"FAIL", u"；".join(g6)[:50]))
+            bad += 0 if ok6 else 1
+            sys.argv = ["安装编排.py", "--ledger", tmp, "--inst", INST]
+            g6b = deploy_guard()
+            a7 = step_args(u"安装自检.py", ["--report"])
+            ok7 = (not g6b) and a7[:2] == ["--inst", INST] and "--report" in a7
+            print(u"  [7] 显式齐全放行且子步骤带 --inst：%s  %s" % (u"PASS" if ok7 else u"FAIL", u" ".join(a7)[:50]))
+            bad += 0 if ok7 else 1
+        finally:
+            sys.argv = old_argv
+            if old_fu is None:
+                os.environ.pop("EDU_FORCE_UNIX", None)
+            else:
+                os.environ["EDU_FORCE_UNIX"] = old_fu
     finally:
         LE_LEDGER = old
         shutil.rmtree(tmp, ignore_errors=True)
@@ -485,11 +532,15 @@ def main():
     if flag("--check-deploy"):
         return check_deploy()
 
-    # 平台守卫（P1-4）：Linux 上不许空着 --ledger 跑，禁止靠 Windows 环境变量猜路径。
-    if (not IS_WINDOWS) and not LE_LEDGER:
-        say(u"✗ Linux/类Unix 部署必须显式传 --ledger 和 --inst，不做静默路径猜测。")
-        say(u"  先跑 --check-deploy 看参数，再按显式路径执行。")
-        return 3
+    # 平台守卫（P1-4）：Linux 上 --inst 与 --ledger 都必须显式，禁止靠环境变量猜路径。
+    if is_unix():
+        _gp = deploy_guard()
+        if _gp:
+            say(u"✗ Linux/类Unix 部署必须显式传 --ledger 和 --inst，不做静默路径猜测。")
+            for _x in _gp:
+                say(u"  - " + _x)
+            say(u"  先跑 --check-deploy 看参数，再按显式路径执行。")
+            return 3
 
     # 位置硬检查放在最前面：连进度文件都不许先建。
     # 台账落在技能目录里，下次覆盖升级会连错题和成绩一起冲掉——这件事不看进度、不可跳过，

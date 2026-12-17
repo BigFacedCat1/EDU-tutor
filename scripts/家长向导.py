@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 家长向导（一次性向导 + 状态页 + 一页式家长报告）
-VERSION: R1（R2.9.3，2026-12-15）
+VERSION: R2（R2.9.20，2026-12-17；第 5 问：以后每天把班级群作业通知截图发到课堂答疑窗，第 60 条）
 
 它解决什么：
   六窗、五条定时、五表、真机验收这些骨架对开发者清楚，对家长却是一堆要记的路径、编号和
@@ -28,7 +28,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
 ANSWER_NAME = u"_家长向导答案.json"
 STATUS_NAME = u"_状态页.md"
 REPORT_NAME = u"_一页式家长报告.md"
@@ -114,6 +114,7 @@ def default_answer():
         "cron_times": dict(DEFAULT_CRON),
         "d_skip": False,
         "backup_target": u"",
+        "daily_screenshot": True,
         "saved_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
 
@@ -140,6 +141,8 @@ def run_wizard():
             data["cron_times"]["D"] = u"未建（家长选择）"
         b = ask(u"4) 备份放哪？可回车稍后再定（稍后）：", u"")
         data["backup_target"] = b
+        s = ask(u"5) 以后每天把班级群作业通知截图发到课堂答疑窗吗？回 y 要/n 不要（y）：", u"y")
+        data["daily_screenshot"] = (s.lower() != u"n")
         data["saved_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     wr(ap, json.dumps(data, ensure_ascii=False, indent=2))
     return data, u"向导完成，答案已存（五条定时时间为建议值，可在客户端自行调整）"

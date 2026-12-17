@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 实例身份校验（instance identity gate）
-VERSION: R2（R2.9.19，2026-12-17）
+VERSION: R3（R2.9.20，2026-12-17）
+  R3：五表契约名 ↔ 身份卡槽位唯一映射（从 assets/五表字段契约.json 的 table_slots 读取），
+  --bind-feishu 绑定前必须带 --tables-readback（_飞书建表回读.json），逐槽位核对
+  表名、字段齐不齐、槽位对应的表 ID 对不对；槽位张冠李戴一律阻断。
 
 它解决什么：
   第 52 条定了「唯一调度机」，但机器上还没有任何东西能证明「这一组五表、这五条定时、
@@ -49,11 +52,15 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R2"
+VERSION = "R3"
 CARD_NAME = u"_实例身份卡.json"
 SCHEMA = "edu-instance-card/v1"
 INDEX_NAME = u"_实例登记索引.json"
 FIVE_TABLE_SLOTS = (u"学习记录", u"错题", u"周月检", u"校考", u"教材")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(HERE)
+CONTRACT_REL = (u"assets", u"五表字段契约.json")
+TABLES_READBACK_DEF = u"_飞书建表回读.json"
 FIVE_CRON_SLOTS = (u"E", u"A", u"B", u"C", u"D")
 REQUIRED_CRON_SLOTS = (u"E", u"A", u"B", u"C")
 STATE_KEYS = (u"tables_bound", u"tasks_registered", u"acceptance_passed", u"active")
@@ -83,6 +90,12 @@ RULES = [
     ("I9", "状态四字段 tables_bound / tasks_registered / acceptance_passed / active 只能由脚本派生；手改成 true 但条件不成立即阻断"),
     ("I10", "acceptance_passed 只认《_真机验收.json》verdict=pass 且其 instance_id 与身份卡一致；active=前三项全真"),
     ("I11", "诚实边界：直接编辑文件绕过脚本，身份门不生效——定性仍是协作约定，非技术隔离"),
+    ("I12", "五表契约名↔身份卡槽位唯一映射只认 assets/五表字段契约.json 的 table_slots："
+            "学习记录=学情档案(表1)、错题=错题轻量登记层(表2)、周月检=错题深度追踪层(表3)、"
+            "校考=考卷题库(表4)、教材=教材页码对照表(表5)；别处不许另写一份"),
+    ("I13", "--bind-feishu 绑定前必须带 --tables-readback（_飞书建表回读.json）："
+            "逐槽位核表名、核字段齐全、核该槽位传的表 ID 与回读里对应表的 ID 一致；"
+            "槽位张冠李戴（如把教材表 ID 填到校考槽位）或缺字段一律阻断"),
 ]
 
 
@@ -536,6 +549,91 @@ def parse_kv(items):
     return out
 
 
+# ---------------- 五表契约名↔槽位唯一映射（R3，第 5 条加固） ----------------
+def load_contract(skill_dir=None):
+    """只读 assets/五表字段契约.json；读不到返回 (None, 说明)。"""
+    base = skill_dir or ROOT_DIR
+    p = os.path.join(base, *CONTRACT_REL)
+    if not os.path.exists(p):
+        return None, u"读不到五表字段契约：%s" % p
+    try:
+        c = json.loads(rd(p))
+    except Exception as e:
+        return None, u"五表字段契约损坏：%s" % e
+    if not isinstance(c.get("tables"), list) or len(c.get("tables")) != 5:
+        return None, u"五表字段契约表数量不是 5"
+    return c, u""
+
+
+def slot_map(contract):
+    """槽位 → {table_id, name, fields}；契约缺 table_slots 或缺槽位返回 (None, 问题列表)。"""
+    tm = contract.get("table_slots") or {}
+    slots = tm.get("slots") or []
+    by_name = dict((t.get("name"), t) for t in contract.get("tables", []))
+    by_id = dict((t.get("id"), t) for t in contract.get("tables", []))
+    out, probs = {}, []
+    for s in slots:
+        sl = s.get("slot")
+        tid = s.get("table_id")
+        nm = s.get("name")
+        if sl != u"" and sl in out:
+            probs.append(u"契约 table_slots 槽位重复：%s" % sl)
+        if not sl or not nm or tid is None:
+            probs.append(u"契约 table_slots 有槽位缺 slot/name/table_id")
+            continue
+        t = by_id.get(tid)
+        if not t or t.get("name") != nm:
+            probs.append(u"契约 table_slots 槽位 %s 指向的表 id=%s 与表名「%s」对不上" % (sl, tid, nm))
+            continue
+        if by_name.get(nm) is not t:
+            probs.append(u"契约 table_slots 槽位 %s 的表名「%s」不在 tables 里" % (sl, nm))
+            continue
+        out[sl] = {"table_id": tid, "name": nm, "fields": list(t.get("fields") or [])}
+    for need in FIVE_TABLE_SLOTS:
+        if need not in out:
+            probs.append(u"契约 table_slots 缺槽位：%s" % need)
+    return out, probs
+
+
+def check_tables_readback(rb, kv, contract, smap):
+    """绑定前校验：槽位合法 + 表名对上 + 字段齐全 + 传的表 ID 与回读名字表一致（防张冠李戴）。
+    rb 为 _飞书建表回读.json（含 table_ids 与 table_fields）；kv 为 --table 槽位→表ID。"""
+    probs = []
+    if not isinstance(rb, dict):
+        return [u"建表回读不是 JSON 对象"]
+    tids = rb.get("table_ids") or {}
+    tfields = rb.get("table_fields") or {}
+    if not isinstance(tids, dict) or not isinstance(tfields, dict):
+        return [u"建表回读缺 table_ids / table_fields（没回读就不算建齐）"]
+    if not kv:
+        return [u"没给任何 --table 槽位=表ID"]
+    for slot, tid in kv.items():
+        if slot not in smap:
+            probs.append(u"槽位 %s 不在契约唯一映射里（合法：%s）" % (slot, u"、".join(smap.keys())))
+            continue
+        exp = smap[slot]
+        name = exp["name"]
+        got = tids.get(name)
+        if not got:
+            probs.append(u"回读里没有契约表「%s」（槽位 %s 对应表%d）" % (name, slot, exp["table_id"]))
+            continue
+        if (got or u"").strip() != (tid or u"").strip():
+            probs.append(u"槽位张冠李戴：槽位 %s 应绑「%s」，回读里该表 ID 是 %s，传入的是 %s"
+                         % (slot, name, got, tid))
+        # 同一张表 ID 被塞进多个槽位：必有一处错
+        for other, otid in kv.items():
+            if other != slot and (otid or "").strip() == (tid or "").strip():
+                probs.append(u"同一表 ID %s 同时填进槽位 %s 与 %s" % (tid, slot, other))
+        fields = tfields.get(name)
+        if not isinstance(fields, list):
+            probs.append(u"回读里缺「%s」的字段列表（table_fields）" % name)
+        else:
+            lost = [f for f in exp["fields"] if f not in fields]
+            if lost:
+                probs.append(u"「%s」缺 %d 列：%s" % (name, len(lost), u"、".join(lost[:4])))
+    return probs
+
+
 def do_bind_feishu(ledger, skill_dir):
     card, err = load_card(ledger)
     if err:
@@ -552,6 +650,38 @@ def do_bind_feishu(ledger, skill_dir):
         if k not in FIVE_TABLE_SLOTS:
             say(u"未知表槽位：%s（合法槽位：%s）" % (k, u"、".join(FIVE_TABLE_SLOTS)))
             return 3
+
+    # ①·五 五表契约映射与绑定前校验（R3）：槽位、表名、字段、表 ID 四处都要对上
+    contract, cerr = load_contract(skill_dir)
+    if contract is None:
+        say(u"[阻断] " + cerr)
+        return 4
+    smap, sprobs = slot_map(contract)
+    if sprobs:
+        say(u"[阻断] 五表契约 table_slots 映射不完整，%d 项：" % len(sprobs))
+        for p in sprobs:
+            say(u"  ✗ " + p)
+        return 4
+    trb_path = arg("--tables-readback", u"") or u""
+    if not trb_path:
+        say(u"[阻断] 缺 --tables-readback：绑定前必须拿 %s 核对槽位、表名与字段"
+            u"（口令：--tables-readback \"<台账>\\%s\"）；不许只凭槽位名直接绑。"
+            % (TABLES_READBACK_DEF, TABLES_READBACK_DEF))
+        return 2
+    if not os.path.exists(trb_path):
+        say(u"[阻断] 读不到建表回读：%s（先飞书建表.py --verify 回读校验通过再绑定）" % trb_path)
+        return 2
+    try:
+        trb = json.loads(rd(trb_path))
+    except Exception as e:
+        say(u"[阻断] 建表回读损坏：%s" % e)
+        return 2
+    tprobs = check_tables_readback(trb, kv, contract, smap)
+    if tprobs:
+        say(u"[阻断] 五表槽位/表名/字段校验未过，%d 项：" % len(tprobs))
+        for p in tprobs:
+            say(u"  ✗ " + p)
+        return 2
 
     # ① 先过飞书侧全局唯一登记：不带回读、回读不全、有冲突 → 一律阻断，卡不动
     if not rb_path:
@@ -688,7 +818,7 @@ def run_selftest():
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="edu_inst_")
     bad = 0
-    total = 12
+    total = 14
     old_localappdata = os.environ.get("LOCALAPPDATA")
     os.environ["LOCALAPPDATA"] = d
     old_argv = list(sys.argv)
@@ -813,11 +943,26 @@ def run_selftest():
             % (u"过" if ok10 else u"不合格 " + u"；".join(probs10a + probs10b)))
         bad += 0 if ok10 else 1
 
-        # 案例11 bind-feishu 不带 --registry-readback：一律阻断
+        # 案例11 bind-feishu 不带 --registry-readback：一律阻断（建表回读给全，只缺全局登记）
         led3 = os.path.join(d, u"台账三")
         c11, _ = ensure_card(led3, skill)
         iid11 = c11["instance_id"]
-        sys.argv = ["实例校验.py", "--ledger", led3, "--bind-feishu", "--base-id", u"bascn0003"]
+        # 临时技能目录放一份真实契约，供 R3 槽位映射校验读取
+        _real_c = os.path.join(ROOT_DIR, *CONTRACT_REL)
+        _tmp_c = os.path.join(skill, u"assets", u"五表字段契约.json")
+        if os.path.exists(_real_c):
+            if not os.path.isdir(os.path.dirname(_tmp_c)):
+                os.makedirs(os.path.dirname(_tmp_c))
+            with io.open(_real_c, "r", encoding="utf-8-sig") as _f:
+                wr(_tmp_c, _f.read())
+        _c, _ce = load_contract(skill)
+        _sm, _sp = slot_map(_c) if _c else (None, [_ce])
+        trb_ok = {"table_ids": dict((_sm[k]["name"], u"tbl" + k) for k in FIVE_TABLE_SLOTS),
+                  "table_fields": dict((_sm[k]["name"], list(_sm[k]["fields"])) for k in FIVE_TABLE_SLOTS)}
+        trbp = os.path.join(led3, TABLES_READBACK_DEF)
+        wr(trbp, json.dumps(trb_ok, ensure_ascii=False))
+        sys.argv = ["实例校验.py", "--ledger", led3, "--bind-feishu", "--base-id", u"bascn0003",
+                    "--tables-readback", trbp]
         for k in FIVE_TABLE_SLOTS:
             sys.argv += ["--table", k + u"=tbl" + k]
         rc11 = do_bind_feishu(led3, skill)
@@ -825,14 +970,14 @@ def run_selftest():
         say(u"案例11 不带全局登记回读绑表被阻断且卡未改：%s" % (u"过" if ok11 else u"不合格"))
         bad += 0 if ok11 else 1
 
-        # 案例12 带合规登记回读：bind-feishu 成功→tables_bound=true；active 仍 false
+        # 案例12 带合规登记回读＋合规建表回读：绑定成功→tables_bound=true；active 仍 false
         rb12 = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
                 "rows": [{"实例ID": iid11, "Base Token": u"bascn0003", "状态": u"在用",
                           "登记日期": "2026-12-17"}]}
         rbp = os.path.join(led3, REG_READBACK_DEF)
         wr(rbp, json.dumps(rb12, ensure_ascii=False))
         sys.argv = ["实例校验.py", "--ledger", led3, "--bind-feishu", "--base-id", u"bascn0003",
-                    "--registry-readback", rbp]
+                    "--registry-readback", rbp, "--tables-readback", trbp]
         for k in FIVE_TABLE_SLOTS:
             sys.argv += ["--table", k + u"=tbl" + k]
         rc12 = do_bind_feishu(led3, skill)
@@ -843,9 +988,35 @@ def run_selftest():
                 and st12.get("acceptance_passed") is False
                 and st12.get("active") is False
                 and card12.get("bindings_status") == "complete")
-        say(u"案例12 带登记回读绑定成功：tables_bound=true、active 仍 false：%s"
+        say(u"案例12 带登记回读与建表回读绑定成功：tables_bound=true、active 仍 false：%s"
             % (u"过" if ok12 else u"不合格"))
         bad += 0 if ok12 else 1
+
+        # 案例13 不带 --tables-readback：绑定前字段槽位校验缺失，一律阻断
+        led4 = os.path.join(d, u"台账四")
+        ensure_card(led4, skill)
+        sys.argv = ["实例校验.py", "--ledger", led4, "--bind-feishu", "--base-id", u"bascn0004",
+                    "--registry-readback", rbp]
+        for k in FIVE_TABLE_SLOTS:
+            sys.argv += ["--table", k + u"=tbl" + k]
+        rc13 = do_bind_feishu(led4, skill)
+        ok13 = (rc13 == 2) and (json.loads(rd(card_path(led4))).get("feishu", {}).get("base_id") == u"")
+        say(u"案例13 不带建表回读绑表被阻断：%s" % (u"过" if ok13 else u"不合格"))
+        bad += 0 if ok13 else 1
+
+        # 案例14 槽位张冠李戴（校考塞进教材表 ID）＋字段缺列：必须阻断
+        kv14 = dict((k, u"tbl" + k) for k in FIVE_TABLE_SLOTS)
+        kv14[u"校考"] = u"tbl教材"
+        rb14 = {"table_ids": dict((_sm[k]["name"], u"tbl" + k) for k in FIVE_TABLE_SLOTS),
+                "table_fields": dict((_sm[k]["name"], list(_sm[k]["fields"])) for k in FIVE_TABLE_SLOTS)}
+        p14a = check_tables_readback(rb14, kv14, _c, _sm)
+        rb14b = json.loads(json.dumps(rb14))
+        rb14b["table_fields"][_sm[u"错题"]["name"]] = rb14b["table_fields"][_sm[u"错题"]["name"]][:-1]
+        p14b = check_tables_readback(rb14b, dict((k, u"tbl" + k) for k in FIVE_TABLE_SLOTS), _c, _sm)
+        ok14 = any(u"张冠李戴" in x for x in p14a) and any(u"缺 1 列" in x for x in p14b)
+        say(u"案例14 槽位张冠李戴与缺列均被拦截：%s"
+            % (u"过" if ok14 else u"不合格 " + u"；".join((p14a + p14b)[:2])))
+        bad += 0 if ok14 else 1
     finally:
         sys.argv = old_argv
         shutil.rmtree(d, ignore_errors=True)
