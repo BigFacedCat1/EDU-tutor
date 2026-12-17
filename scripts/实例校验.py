@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 实例身份校验（instance identity gate）
-VERSION: R3（R2.9.20，2026-12-17）
+VERSION: R4（R2.9.21，2026-12-17）
+  R4：两条 P0 修复——① 五表绑齐（bindings_status=complete）不再要求四条定时已登记：
+  定时只影响 state.tasks_registered/active，不阻断写入（修「先建表后建定时 → 写入被拒」锁死）；
+  ② 跨设备 Base 冲突只认飞书全局登记表的整表、新鲜回读：回读须 full_table=true 且
+  read_at 在 120 分钟内，过期/只读本行一律阻断；同 Base 的他人行状态不明也按冲突拦。
   R3：五表契约名 ↔ 身份卡槽位唯一映射（从 assets/五表字段契约.json 的 table_slots 读取），
   --bind-feishu 绑定前必须带 --tables-readback（_飞书建表回读.json），逐槽位核对
   表名、字段齐不齐、槽位对应的表 ID 对不对；槽位张冠李戴一律阻断。
@@ -52,7 +56,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R3"
+VERSION = "R4"
 CARD_NAME = u"_实例身份卡.json"
 SCHEMA = "edu-instance-card/v1"
 INDEX_NAME = u"_实例登记索引.json"
@@ -77,6 +81,8 @@ REG_BASE_NAME = u"大脸猫 AI 家教 · 实例登记（全局唯一）"
 REG_TABLE_NAME = u"实例登记"
 REG_FIELDS = [u"实例ID", u"Base Token", u"状态", u"登记日期", u"备注"]
 REG_ACTIVE = (u"在用", u"active", u"已登记")
+REG_RELEASED = (u"已释放", u"已迁移", u"released")
+REG_MAX_AGE_MIN = 120  # 全局登记回读必须新鲜：超过 2 小时视为可能没看到别的设备刚落的行
 
 RULES = [
     ("I1", "每个实例一个唯一 ID：首次安装生成，格式 EDU-xxxxxxxx，之后不许改"),
@@ -96,6 +102,11 @@ RULES = [
     ("I13", "--bind-feishu 绑定前必须带 --tables-readback（_飞书建表回读.json）："
             "逐槽位核表名、核字段齐全、核该槽位传的表 ID 与回读里对应表的 ID 一致；"
             "槽位张冠李戴（如把教材表 ID 填到校考槽位）或缺字段一律阻断"),
+    ("I14", "R4：bindings_status=complete 只表示五表绑齐；四条主定时未登记只让 tasks_registered=false、"
+            "active=false，绝不阻断写入、不判 --check 失败（家长先建表后建定时是正常顺序）"),
+    ("I15", "R4：跨设备 Base 冲突只认飞书全局登记表，不认设备本地索引；绑定用的登记回读必须"
+            "full_table=true（整表）且 read_at 在 120 分钟内，过期或只读本行一律阻断重读；"
+            "同 Base 他人行状态既非在用也未标已释放，同样按冲突拦"),
 ]
 
 
@@ -404,7 +415,8 @@ def build_registry_plan_text(plan):
          u"4. 无冲突则落行：本实例已有行 → 把该行 Base Token 改为 %s、状态 改为「在用」、登记日期 改为今天；" % base,
          u"   没有行 → 追加一行：实例ID=%s ｜ Base Token=%s ｜ 状态=在用 ｜ 登记日期=<今天 YYYY-MM-DD> ｜ 备注=" % (iid, base),
          u"5. 再回读整张登记表全部行，写入台账目录 %s，格式：" % REG_READBACK_DEF,
-         u'   {"schema":"%s","registry_base_id":"<登记Base ID>","registry_table_id":"<登记表 ID>","read_at":"YYYY-MM-DD HH:MM:SS","rows":[{"实例ID":"%s","Base Token":"%s","状态":"在用","登记日期":"YYYY-MM-DD"}]}' % (REG_SCHEMA, iid, base),
+         u'   {"schema":"%s","registry_base_id":"<登记Base ID>","registry_table_id":"<登记表 ID>","full_table":true,"read_at":"YYYY-MM-DD HH:MM:SS","rows":[{"实例ID":"%s","Base Token":"%s","状态":"在用","登记日期":"YYYY-MM-DD"}]}' % (REG_SCHEMA, iid, base),
+         u"   full_table 必须为 true（整张表全部行，不许只读本实例行）；read_at 写回读那一刻；回读后 2 小时内完成绑定，过期重读。",
          u"6. 带着这份回读去绑定五表（不带 --registry-readback 会被阻断）：",
          u"   " + plan["verify_cmd"],
          u"```", u""]
@@ -423,8 +435,21 @@ def load_registry_readback(path):
     return rb, u""
 
 
-def check_registry(rb, instance_id, base_id):
-    """核对飞书侧全局登记回读：返回问题列表（空=通过）。"""
+def _parse_dt(s):
+    s = (s or u"").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(s[:19], fmt)
+        except Exception:
+            continue
+    return None
+
+
+def check_registry(rb, instance_id, base_id, now_dt=None):
+    """核对飞书侧全局登记回读：返回问题列表（空=通过）。
+    R4（P0 跨设备冲突不是全局检测）：冲突判定只认飞书全局登记表，不认设备本地索引。
+    回读必须「整表 + 新鲜」——声明 full_table=true，且 read_at 在 2 小时内；
+    过期或不完整说明可能没读到别的设备（Windows/iPad 云 Linux）刚落的行，一律阻断重读。"""
     probs = []
     if not isinstance(rb, dict):
         return [u"全局登记回读不是对象"]
@@ -434,6 +459,19 @@ def check_registry(rb, instance_id, base_id):
         probs.append(u"全局登记回读缺 registry_base_id（无法证明读的是那张全局登记表）")
     if not (rb.get("registry_table_id") or u"").strip():
         probs.append(u"全局登记回读缺 registry_table_id")
+    if rb.get("full_table") is not True:
+        probs.append(u"全局登记回读未声明 full_table=true：必须整表回读，不许只读本实例那一行")
+    rt = _parse_dt(rb.get("read_at"))
+    if rt is None:
+        probs.append(u"全局登记回读缺 read_at（无法证明是刚读的，可能是旧回读漏掉别设备刚落的行）")
+    else:
+        now_dt = now_dt or datetime.datetime.now()
+        age = (now_dt - rt).total_seconds() / 60.0
+        if age > REG_MAX_AGE_MIN:
+            probs.append(u"全局登记回读已过期 %.0f 分钟（上限 %d 分钟）：重新整表回读再绑定，"
+                         u"防止没看到另一台设备刚登记的同一个 Base" % (age, REG_MAX_AGE_MIN))
+        elif age < -10:
+            probs.append(u"全局登记回读 read_at 在未来（%s）：时间不对，重新回读" % rb.get("read_at"))
     rows = rb.get("rows")
     if not isinstance(rows, list):
         probs.append(u"全局登记回读缺 rows 列表")
@@ -455,6 +493,13 @@ def check_registry(rb, instance_id, base_id):
             probs.append(u"飞书全局登记冲突：Base %s 已被实例 %s 占用（一个 Base 只许一个实例）"
                          % (base_id, rid))
             conflict = True
+        # 行状态不明确（既非在用也非已释放/已迁移）却占着同一个 Base：同样按冲突处理，宁可拦错
+        if (not act) and rbase and base_id and rbase == base_id and rid != instance_id:
+            st = _row_val(row, u"状态", u"status")
+            if st not in REG_RELEASED:
+                probs.append(u"飞书全局登记冲突：Base %s 在登记表里还有实例 %s 的一行（状态「%s」未标已释放）"
+                             % (base_id, rid, st or u"空"))
+                conflict = True
         if act and rid == instance_id and rbase and base_id and rbase != base_id:
             probs.append(u"飞书全局登记冲突：本实例 %s 已登记在用别的 Base %s，需显式迁移"
                          % (instance_id, rbase))
@@ -516,14 +561,9 @@ def validate(card, skill_dir, ledger_dir):
                      % (len(filled_t), len(FIVE_TABLE_SLOTS), u"、".join(filled_t)))
 
     cron = card.get("cron") or {}
-    # 定时只在「绑定收尾（complete）」时才要求齐：partial 是安装早期，定时本来就还没建，
-    # 拿新卡就要求四条定时齐，等于让新装机器第一步就 FAIL。
-    if card.get("bindings_status") == "complete":
-        for k in REQUIRED_CRON_SLOTS:
-            v = cron.get(k) or u""
-            if not v:
-                probs.append(u"定时 %s 未登记：四条主定时缺一条即未装完" % k)
-
+    # R4 修复（P0 锁死写入）：定时未登记只让 state.tasks_registered=false / active=false，
+    # 绝不阻断写入。bindings_status=complete 只表示「五表已绑齐」；家长先建表、
+    # 后建定时的正常顺序下，写台账/读台账必须照常放行（旧逻辑在此判 FAIL 退 2/退 5）。
     status = card.get("bindings_status")
     want_complete = bool(feishu.get("base_id")) and len(filled_t) == len(FIVE_TABLE_SLOTS)
     if want_complete and status != "complete":
@@ -818,7 +858,7 @@ def run_selftest():
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="edu_inst_")
     bad = 0
-    total = 14
+    total = 17
     old_localappdata = os.environ.get("LOCALAPPDATA")
     os.environ["LOCALAPPDATA"] = d
     old_argv = list(sys.argv)
@@ -930,10 +970,12 @@ def run_selftest():
 
         # 案例10 飞书全局登记回读：同 Base 他人占用 → 冲突；缺本实例行 → 点名
         good_rb = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
+                   "full_table": True, "read_at": now(),
                    "rows": [{"实例ID": iid, "Base Token": u"bascn0002", "状态": u"在用",
                              "登记日期": "2026-12-17"}]}
         probs10a = check_registry(good_rb, iid, u"bascn0002")
         other_rb = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
+                    "full_table": True, "read_at": now(),
                     "rows": [{"实例ID": u"EDU-zzzz2222",
                               "Base Token": u"bascn0002", "状态": u"在用", "登记日期": "2026-12-17"}]}
         probs10b = check_registry(other_rb, iid, u"bascn0002")
@@ -972,6 +1014,7 @@ def run_selftest():
 
         # 案例12 带合规登记回读＋合规建表回读：绑定成功→tables_bound=true；active 仍 false
         rb12 = {"schema": REG_SCHEMA, "registry_base_id": "basREG", "registry_table_id": "tblREG",
+                "full_table": True, "read_at": now(),
                 "rows": [{"实例ID": iid11, "Base Token": u"bascn0003", "状态": u"在用",
                           "登记日期": "2026-12-17"}]}
         rbp = os.path.join(led3, REG_READBACK_DEF)
@@ -1017,6 +1060,40 @@ def run_selftest():
         say(u"案例14 槽位张冠李戴与缺列均被拦截：%s"
             % (u"过" if ok14 else u"不合格 " + u"；".join((p14a + p14b)[:2])))
         bad += 0 if ok14 else 1
+
+        # 案例15（P0 锁死写入回归）：五表齐→bindings_status=complete，但四条定时一条都没建：
+        # validate 必须放行（可写），state.tasks_registered=false、active=false，不阻断写入
+        c15 = json.loads(json.dumps(c7))
+        c15["cron"] = {}
+        st15 = compute_state(c15, led)
+        ok15, probs15 = validate(c15, skill, led)
+        ok15 = ok15 and (not st15["tasks_registered"]) and (not st15["active"]) \
+            and c15.get("bindings_status") == "complete"
+        say(u"案例15 五表齐但未建定时：写入放行、tasks_registered=false（不锁死）：%s"
+            % (u"过" if ok15 else u"不合格 " + u"；".join(probs15)))
+        bad += 0 if ok15 else 1
+
+        # 案例16（P0 跨设备全局冲突回归）：过期回读（2 小时前）与未声明 full_table 的回读必须阻断
+        stale = json.loads(json.dumps(good_rb))
+        stale["read_at"] = "2026-12-17 08:00:00"
+        p16a = check_registry(stale, iid, u"bascn0002", now_dt=datetime.datetime(2026, 12, 17, 12, 0, 0))
+        partial = json.loads(json.dumps(good_rb))
+        partial.pop("full_table", None)
+        p16b = check_registry(partial, iid, u"bascn0002")
+        ok16 = any(u"过期" in x for x in p16a) and any(u"full_table" in x for x in p16b)
+        say(u"案例16 过期回读与只读本行回读被阻断（跨设备冲突须整表新鲜回读）：%s"
+            % (u"过" if ok16 else u"不合格 " + u"；".join((p16a + p16b)[:2])))
+        bad += 0 if ok16 else 1
+
+        # 案例17：登记表里同 Base 的别实例行状态不明确（既非在用也未标已释放）→ 按冲突拦
+        weird = json.loads(json.dumps(good_rb))
+        weird["rows"].append({"实例ID": u"EDU-abcabc12", "Base Token": u"bascn0002",
+                              "状态": u"", "登记日期": "2026-12-16"})
+        p17 = check_registry(weird, iid, u"bascn0002")
+        ok17 = any(u"未标已释放" in x for x in p17)
+        say(u"案例17 状态不明的同 Base 他人行按冲突拦截：%s"
+            % (u"过" if ok17 else u"不合格 " + u"；".join(p17[:2])))
+        bad += 0 if ok17 else 1
     finally:
         sys.argv = old_argv
         shutil.rmtree(d, ignore_errors=True)

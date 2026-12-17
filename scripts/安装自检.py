@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R34"
+VERSION = "R35"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1018,8 +1018,8 @@ else:
                               text=True, encoding="utf-8", errors="replace", timeout=300)
         if _r45.returncode != 0:
             _m45.append(u"实例校验自测不通（退码 %d）" % _r45.returncode)
-        elif u"全部通过（14/14）" not in (_r45.stdout or u""):
-            _m45.append(u"实例校验回归集未达 14/14")
+        elif u"全部通过（17/17）" not in (_r45.stdout or u""):
+            _m45.append(u"实例校验回归集未达 17/17")
     except Exception as _e45:
         _m45.append(u"跑不起来自测：%s" % _e45)
 # 编排必须把身份卡列进包外清单（CARD_FILE 常量），否则新装机不会建卡
@@ -1038,7 +1038,7 @@ if LED and os.path.isdir(LED):
     except Exception as _e45b:
         _m45.append(u"真台账校验跑不起来：%s" % _e45b)
 add(u"㊺", u"实例身份卡与写入前校验（P0-2）", not _m45,
-    (u"身份门齐（状态四字段＋飞书全局登记＋五表槽位映射）、回归 14/14、真台账 --check 通过" if not _m45
+    (u"身份门齐（状态四字段＋飞书全局登记＋五表槽位映射＋不锁死写入）、回归 17/17、真台账 --check 通过" if not _m45
      else (u"缺：" + u"；".join(_m45[:3]))))
 
 # ---------- ㊻ 真机验收单（P0-3，R2.9.1 改为十项证据制）----------
