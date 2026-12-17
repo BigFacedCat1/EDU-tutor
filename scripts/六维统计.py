@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 六维长期统计（R2.9.20 第 6 条加固）
-VERSION: R1
+VERSION: R2（R2.9.22：字段闭合——每行必带 生成日期，10 列与契约 six_dim_long_stats.fields
+             一一对应；--ledger 模式同时落 六维长期统计.json（带 schema 与 fields，只增行不改旧行），
+             周报/月报/校考分析一律读这份固定结构，不再靠模型重新解释）
 
 它解决什么：
   六维判定原来只有单次结论，没有长期统计——看不到「哪一维稳定丢分」。
@@ -29,7 +31,10 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
+STATS_SCHEMA = "edu-six-dim-long-stats/v1"
+STATS_FIELDS = [u"科目", u"时间窗", u"维度", u"维度得分率", u"失分贡献率",
+                u"证据覆盖率", u"未归因值", u"置信度", u"样本数", u"生成日期"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DIMS = [u"基础识记", u"术语辨析", u"概念理解", u"应用能力", u"答题规范", u"应试策略"]
@@ -135,7 +140,8 @@ def in_window(date_s, window, today):
 
 
 def aggregate(recs, today, window=u"累计"):
-    """按科目聚合并展开六维行 + 未归因行。返回 list[dict]。"""
+    """按科目聚合并展开六维行 + 未归因行。返回 list[dict]。每行 10 列固定（含生成日期）。"""
+    gen = today.strftime("%Y-%m-%d") if hasattr(today, "strftime") else u"%s" % today
     use = [r for r in recs if r.get("q") != u"Q4" and in_window(r.get("date") or u"", window, today)]
     subs = sorted(set(r["subject"] for r in use))
     out = []
@@ -169,7 +175,7 @@ def aggregate(recs, today, window=u"累计"):
                         "失分贡献率": (u"%.1f%%" % contrib) if contrib is not None else u"无数据",
                         "证据覆盖率": (u"%.1f%%" % cov) if cov is not None else u"无数据",
                         "未归因值": None, "样本数": d["n"],
-                        "置信度": confidence(d["n"], cov, d["ev"]),
+                        "置信度": confidence(d["n"], cov, d["ev"]), "生成日期": gen,
                         "_rate": rate, "_contrib": contrib, "_cov": cov, "_lost": d["lost"]})
         ucov = (unattributed["ev"] / unattributed["n"] * 100.0) if unattributed["n"] else None
         ucontrib = (unattributed["lost"] / total_lost * 100.0) if total_lost > 0 else None
@@ -180,6 +186,7 @@ def aggregate(recs, today, window=u"累计"):
                     "未归因值": round(unattributed["lost"], 1),
                     "样本数": unattributed["n"],
                     "置信度": confidence(unattributed["n"], ucov, unattributed["ev"]),
+                    "生成日期": gen,
                     "_rate": None, "_contrib": ucontrib, "_cov": ucov, "_lost": unattributed["lost"]})
     return out
 
@@ -246,8 +253,15 @@ def run_selftest():
     r7 = aggregate([rec(u"术语辨析", 9, 10, d="2026-01-01")], today, u"近30天")
     ok7 = r7 == []
     print(u"案例7 时间窗过滤：%s" % (u"过" if ok7 else u"不合格")); bad += 0 if ok7 else 1
+    # 案例8 稳定落盘结构：每行 10 列齐（含 生成日期），schema 与 fields 固定
+    clean8 = [dict((k, v) for k, v in r.items() if not k.startswith("_")) for r in rows]
+    ok8 = (all(all(f in r for f in STATS_FIELDS) and len(r) == len(STATS_FIELDS) for r in clean8)
+           and clean8[0][u"生成日期"] == "2026-12-17"
+           and STATS_FIELDS == [u"科目", u"时间窗", u"维度", u"维度得分率", u"失分贡献率",
+                                u"证据覆盖率", u"未归因值", u"置信度", u"样本数", u"生成日期"])
+    print(u"案例8 每行 10 列固定结构含生成日期：%s" % (u"过" if ok8 else u"不合格")); bad += 0 if ok8 else 1
     print(u"-" * 40)
-    print(u"结论：%s" % (u"全部通过（7/7）" if bad == 0 else u"有 %d 项不通过" % bad))
+    print(u"结论：%s" % (u"全部通过（8/8）" if bad == 0 else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 
@@ -294,11 +308,26 @@ def main():
         print(json.dumps({"version": VERSION, "ok": True, "today": today.strftime("%Y-%m-%d"),
                           "rows": clean}, ensure_ascii=False, sort_keys=True))
         return 0
+    clean_all = [dict((k, v) for k, v in r.items() if not k.startswith("_")) for r in out]
     if ledger and ledger is not True and os.path.isdir(ledger):
         md = os.path.join(ledger, OUT_MD)
         with io.open(md, "a" if os.path.exists(md) else "w", encoding="utf-8", newline="\n") as f:
             f.write((u"\n" if os.path.exists(md) else u"") + render_md(out, today))
         print(u"已写入 %s（只增历史行，不改旧行）" % md)
+        jp = os.path.join(ledger, OUT_JSON)
+        old_rows = []
+        if os.path.exists(jp):
+            try:
+                old_rows = (json.loads(rd(jp)) or {}).get("rows") or []
+            except Exception:
+                old_rows = []
+        seen = set(tuple(r.get(f) for f in STATS_FIELDS) for r in old_rows)
+        added = [r for r in clean_all if tuple(r.get(f) for f in STATS_FIELDS) not in seen]
+        doc = {"schema": STATS_SCHEMA, "version": VERSION, "fields": STATS_FIELDS,
+               "rows": old_rows + added}
+        with io.open(jp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(doc, f, ensure_ascii=False, indent=1)
+        print(u"已写入 %s（固定 10 列，增 %d 行，旧行原样保留）" % (jp, len(added)))
     print(render_md(out, today))
     return 0
 

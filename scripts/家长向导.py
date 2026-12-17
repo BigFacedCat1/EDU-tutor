@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 家长向导（一次性向导 + 状态页 + 一页式家长报告）
-VERSION: R2（R2.9.20，2026-12-17；第 5 问：以后每天把班级群作业通知截图发到课堂答疑窗，第 60 条）
+VERSION: R3（R2.9.22：新增 --next 单步引导——一次只推进一步、只给一件要做的事，
+             做完回执后再看下一步；不再一次甩一整张清单）
 
 它解决什么：
   六窗、五条定时、五表、真机验收这些骨架对开发者清楚，对家长却是一堆要记的路径、编号和
@@ -18,6 +19,7 @@ VERSION: R2（R2.9.20，2026-12-17；第 5 问：以后每天把班级群作业�
   python scripts\\家长向导.py --ledger "<路径>" --wizard --defaults   # 非交互，全用建议值
   python scripts\\家长向导.py --ledger "<路径>" --status
   python scripts\\家长向导.py --ledger "<路径>" --report
+  python scripts\\家长向导.py --next            # 单步引导：只给当前要做的这一件事
   python scripts\\家长向导.py --rules
   python scripts\\家长向导.py --selftest
 """
@@ -28,7 +30,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R2"
+VERSION = "R3"
 ANSWER_NAME = u"_家长向导答案.json"
 STATUS_NAME = u"_状态页.md"
 REPORT_NAME = u"_一页式家长报告.md"
@@ -55,6 +57,8 @@ RULES = [
     ("W04", "脚本不建定时/不开窗/不写飞书，只生成照着做的清单，不假装平台动作已完成"),
     ("W05", "状态页把核对、真机验收、备份的机器态翻译成大白话，缺文件就标待处理不报错"),
     ("W06", "一页式报告只给一句话状态和最多三条家长待办，不出现绝对路径与技术编号"),
+    ("W07", "R3：--next 单步引导一次只推进一件事：按机器态自动算当前第几步（完成的不再提），只给这一步的动作和做完信号"),
+    ("W08", "R3：安装全程拆成可先后完成的步骤（向导→五表→定时→真机验收→备份），每步有机器可查的完成判据，不靠家长自己记"),
 ]
 
 
@@ -277,6 +281,66 @@ def collect_todos(handoff, data, has_backup=None):
     return out[:3]
 
 
+# ---------- 单步引导（R3） ----------
+# 五步主线，一步一判据；只按机器态走，不靠家长自报。
+STEPS = [
+    ("wizard", u"回答一次性向导（孩子称呼、年级、定时时间、截图习惯）",
+     u"已存答案文件即可；直接回车会用建议值"),
+    ("tables", u"建五张飞书表并在系统规则窗绑定（五表齐才算这步完成）",
+     u"绑定成功后状态页会显示本机实例编号"),
+    ("cron", u"建五条定时（今日学习、课堂答疑、晚间日检、周月检、睡前阅读可选）",
+     u"四条主定时 E/A/B/C 回读登记后就完成，睡前阅读可跳过"),
+    ("acceptance", u"给孩子用的机器做十项真机验收（照单逐项做并贴证据）",
+     u"十项全过（云实例专属项可写 N/A）产生 PASS 结论"),
+    ("backup", u"建一份异盘或加密备份（照备份协议）",
+     u"台账里出现备份 manifest 就算完成"),
+]
+
+
+def compute_next(state):
+    """state: {wizard_done, tables_bound, cron_done, acceptance_pass, has_backup}。
+    返回 (序号从1起, 键, 标题, 动作, 完成信号)；全部完成返回 (None, None, 完成语, "", "")。"""
+    keys = ["wizard", "tables", "cron", "acceptance", "backup"]
+    skeys = ["wizard_done", "tables_bound", "cron_done", "acceptance_pass", "has_backup"]
+    for i, (k, title, sig) in enumerate(STEPS):
+        if not state.get(skeys[i]):
+            return (i + 1, keys[i], title, sig, u"第 %d 步（共 %d 步）" % (i + 1, len(STEPS)))
+    return (None, None, u"五步已全部完成：照常使用即可", u"", u"全部完成（共 5 步）")
+
+
+def state_from_machine():
+    """从台账里的文件推五步状态，缺文件即未完成，不报错。"""
+    card = load_json(CARD_NAME) or {}
+    feishu = card.get("feishu") or {}
+    tables = feishu.get("tables") or {}
+    r = card.get("cron") or {}
+    real = load_json(REAL_NAME) or {}
+    items = real.get("items") or {}
+    n_ok = sum(1 for x in items.values() if isinstance(x, dict)
+               and x.get("status") in ("pass", "na", "N/A"))
+    return {
+        "wizard_done": bool(load_json(ANSWER_NAME)),
+        "tables_bound": bool(feishu.get("base_id")) and all(tables.get(k) for k in
+                                                          (u"学习记录", u"错题", u"周月检", u"校考", u"教材")),
+        "cron_done": all(r.get(k) for k in ("E", "A", "B", "C")),
+        "acceptance_pass": bool(items) and n_ok >= len(items),
+        "has_backup": bool(latest_backup()),
+    }
+
+
+def render_next(state=None):
+    st = state if state is not None else state_from_machine()
+    no, key, title, sig, head = compute_next(st)
+    L = [head]
+    if no is None:
+        L.append(u"下一步做什么：暂无，照常使用。")
+        return "\n".join(L)
+    L.append(u"这一步只做这一件事：" + title)
+    L.append(u"做到什么程度算完：" + sig)
+    L.append(u"做完后再开一次单步引导（口令：--next），会直接跳到这里之后的下一件事。")
+    return "\n".join(L)
+
+
 # ---------- 一页式家长报告 ----------
 def build_report(data):
     handoff = load_json(HANDOFF_NAME)
@@ -338,7 +402,20 @@ def run_selftest():
     ok4 = (u"状态页" in status_md and u"一页式家长报告" in report_md
            and u"C:\\" not in report_md and u"/" not in report_md.split(u"需要您做的")[1][:60])
     print(u"案例4 状态页与报告生成且报告不甩路径：%s" % (u"过" if ok4 else u"不合格"))
-    return 0 if (ok1 and ok2 and ok3 and ok4) else 1
+    # 案例5 单步引导（R3）：只推进一步，已完成的不再提；全完成给完成语
+    s0 = {}
+    n0, k0, t0, _, h0 = compute_next(s0)
+    s1 = {"wizard_done": True}
+    n1, k1, _, _, _ = compute_next(s1)
+    s_all = dict((k, True) for k in ("wizard_done", "tables_bound", "cron_done",
+                                     "acceptance_pass", "has_backup"))
+    n_all, k_all, t_all, _, _ = compute_next(s_all)
+    txt1 = render_next(s1)
+    ok5 = (n0 == 1 and k0 == "wizard" and n1 == 2 and k1 == "tables"
+           and n_all is None and u"完成" in t_all and u"这一步只做这一件事" in txt1
+           and u"五张飞书表" in txt1 and u"五条定时" not in txt1)
+    print(u"案例5 单步引导一次只推进一步：%s" % (u"过" if ok5 else u"不合格"))
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
 
 
 def main():
@@ -349,6 +426,9 @@ def main():
         return 0
     if "--selftest" in sys.argv:
         return run_selftest()
+    if "--next" in sys.argv:
+        print(render_next())
+        return 0
     if not LEDGER:
         print(u"需要 --ledger 指向学情台账目录（路径由安装流程给出）。")
         return 4

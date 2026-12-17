@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 实例身份校验（instance identity gate）
-VERSION: R4（R2.9.21，2026-12-17）
+VERSION: R5（R2.9.22）
+  R5：写入侧槽位复核——--bind-feishu 绑定通过后把「槽位→契约表名」写入身份卡
+  feishu.table_names；validate()（--check 与 共享层写入.py 的写入门共用）发现卡里
+  任一槽位登记的表名与契约 table_slots 不一致，即判「错槽污染风险」阻断写入（退 5）。
+  旧卡没有 table_names 字段时不拦（向后兼容），重跑一次 --bind-feishu 即补齐。
+  R4（R2.9.21，2026-12-17）
   R4：两条 P0 修复——① 五表绑齐（bindings_status=complete）不再要求四条定时已登记：
   定时只影响 state.tasks_registered/active，不阻断写入（修「先建表后建定时 → 写入被拒」锁死）；
   ② 跨设备 Base 冲突只认飞书全局登记表的整表、新鲜回读：回读须 full_table=true 且
@@ -56,7 +61,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R4"
+VERSION = "R5"
 CARD_NAME = u"_实例身份卡.json"
 SCHEMA = "edu-instance-card/v1"
 INDEX_NAME = u"_实例登记索引.json"
@@ -107,6 +112,9 @@ RULES = [
     ("I15", "R4：跨设备 Base 冲突只认飞书全局登记表，不认设备本地索引；绑定用的登记回读必须"
             "full_table=true（整表）且 read_at 在 120 分钟内，过期或只读本行一律阻断重读；"
             "同 Base 他人行状态既非在用也未标已释放，同样按冲突拦"),
+    ("I16", "R5 写入侧槽位复核：绑定通过时把槽位→契约表名写进身份卡 feishu.table_names；"
+            "validate() 发现卡内表名与契约 table_slots 不一致即阻断（--check 退 2、共享层写入退 5），"
+            "防错槽写入静默污染业务层；旧卡缺该字段不拦，重跑 --bind-feishu 补齐"),
 ]
 
 
@@ -560,6 +568,19 @@ def validate(card, skill_dir, ledger_dir):
         probs.append(u"五表只绑了 %d/%d（%s）：要么补齐，要么先别自称装完"
                      % (len(filled_t), len(FIVE_TABLE_SLOTS), u"、".join(filled_t)))
 
+    # R5：写入侧槽位复核——卡里登记的表名必须与契约 table_slots 一致，错槽即阻断写入
+    tnames = feishu.get("table_names")
+    if isinstance(tnames, dict) and tnames:
+        c5, _cerr5 = load_contract(skill_dir or None)
+        if c5 is not None:
+            sm5, _sp5 = slot_map(c5)
+            for k in filled_t:
+                got_n = tnames.get(k)
+                exp_n = (sm5.get(k) or {}).get("name")
+                if exp_n and got_n != exp_n:
+                    probs.append(u"槽位 %s 登记表名「%s」与契约「%s」不符（错槽写入会污染业务层）"
+                                 % (k, got_n or u"未登记", exp_n))
+
     cron = card.get("cron") or {}
     # R4 修复（P0 锁死写入）：定时未登记只让 state.tasks_registered=false / active=false，
     # 绝不阻断写入。bindings_status=complete 只表示「五表已绑齐」；家长先建表、
@@ -751,6 +772,11 @@ def do_bind_feishu(ledger, skill_dir):
     tables = feishu.setdefault("tables", dict((k, u"") for k in FIVE_TABLE_SLOTS))
     for k, v in kv.items():
         tables[k] = v
+    # R5：顺手把「槽位→契约表名」刻进身份卡，写入侧（validate）据此复核错槽
+    tn = feishu.setdefault("table_names", {})
+    for k in kv:
+        if k in smap:
+            tn[k] = smap[k]["name"]
     filled = [k for k in FIVE_TABLE_SLOTS if tables.get(k)]
     if len(filled) == len(FIVE_TABLE_SLOTS):
         card["bindings_status"] = "complete"
@@ -858,7 +884,7 @@ def run_selftest():
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="edu_inst_")
     bad = 0
-    total = 17
+    total = 19
     old_localappdata = os.environ.get("LOCALAPPDATA")
     os.environ["LOCALAPPDATA"] = d
     old_argv = list(sys.argv)
@@ -1094,6 +1120,30 @@ def run_selftest():
         say(u"案例17 状态不明的同 Base 他人行按冲突拦截：%s"
             % (u"过" if ok17 else u"不合格 " + u"；".join(p17[:2])))
         bad += 0 if ok17 else 1
+
+        # 案例18（R5 写入侧槽位复核）：卡内登记表名与契约不符（错槽）→ validate 阻断
+        c18 = json.loads(json.dumps(c7))
+        c18["feishu"]["table_names"] = {u"学习记录": u"学情档案", u"错题": u"错题轻量登记层",
+                                        u"周月检": u"错题深度追踪层", u"校考": u"考卷题库",
+                                        u"教材": u"教材页码对照表"}
+        c18["feishu"]["table_names"][u"校考"] = u"错题轻量登记层"
+        ok18, probs18 = validate(c18, u"", led)
+        ok18 = (not ok18) and any(u"不符（错槽写入会污染业务层）" in x for x in probs18)
+        say(u"案例18 写入侧槽位表名不符被阻断：%s"
+            % (u"过" if ok18 else u"不合格 " + u"；".join(probs18[:2])))
+        bad += 0 if ok18 else 1
+
+        # 案例19：表名与契约一致放行；旧卡无 table_names 字段也不拦（向后兼容）
+        c19 = json.loads(json.dumps(c18))
+        c19["feishu"]["table_names"][u"校考"] = u"考卷题库"
+        ok19a, p19a = validate(c19, u"", led)
+        c19old = json.loads(json.dumps(c7))
+        c19old["feishu"].pop("table_names", None)
+        ok19b, p19b = validate(c19old, u"", led)
+        ok19 = ok19a and ok19b
+        say(u"案例19 表名一致放行、旧卡兼容：%s"
+            % (u"过" if ok19 else u"不合格 " + u"；".join((p19a + p19b)[:2])))
+        bad += 0 if ok19 else 1
     finally:
         sys.argv = old_argv
         shutil.rmtree(d, ignore_errors=True)

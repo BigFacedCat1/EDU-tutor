@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 共享层写入器（单一写入器 · 真实文件锁 · 原子写）
-VERSION: R1
+VERSION: R2（R2.9.22：写入前身份门经 实例校验.validate 追加槽位表名复核——身份卡里
+              槽位登记的契约表名与五表契约不一致时拒绝写入，退 5，防错槽静默污染）
 
 它解决什么：
   六个窗口不共享上下文，只共享文件。原来靠「改 _写入锁.md 那张表」来表示谁在写，
@@ -46,7 +47,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
 DEFAULT_TIMEOUT = 8.0      # 等锁秒数，超时即返回「被占」而不是硬等
 LOG_NAME = u"_写入日志.jsonl"
 
@@ -61,6 +62,7 @@ RULES = [
     ("W08", "超时不算失败数据：拿不到锁返回退出码 2 并说明谁在写，调用方稍后重试，不许盲写第二遍"),
     ("W09", "写入前身份门：台账根有身份卡就核对实例与路径，不符返回退出码 5 拒绝写入；无卡的旧台账放行"),
     ("W10", "权限异常不裸抛：拿锁/写盘遇 PermissionError，友好提示并返回退出码 6；Linux·mac 真正闸门是目录权限/ACL，文件只读位（chmod 444）挡不住 os.replace"),
+    ("W11", "R2：写入前身份门同时核槽位表名——身份卡 feishu.table_names 与五表契约 table_slots 不一致即退 5 拒写（错槽绑定不许静默落数据）"),
 ]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -424,12 +426,36 @@ def run_selftest():
     LEDGER = _old_led6
     say(u"案例6 权限异常优雅捕获返回退出码6：%s" % (u"过" if ok6 else u"不合格"))
 
+    # 案例7（R2 写入侧槽位复核）：身份卡槽位表名与契约不符 → 写入退 5；改回一致 → 退 0
+    _old_led7 = LEDGER
+    LEDGER = d
+    _c7 = json.loads(rd_text(os.path.join(d, _m.CARD_NAME)))
+    _c7["ledger_dir"] = os.path.abspath(d)
+    for _k in _m.FIVE_TABLE_SLOTS:
+        _c7.setdefault("feishu", {}).setdefault("tables", {})[_k] = u"tbl" + _k
+    _c7["feishu"]["base_id"] = u"baseX"
+    _c7["feishu"]["table_names"] = dict((k, _m.slot_map(_m.load_contract()[0])[0][k]["name"])
+                                        for k in _m.FIVE_TABLE_SLOTS)
+    _c7["feishu"]["table_names"][u"校考"] = u"错题轻量登记层"
+    _c7["bindings_status"] = "complete"
+    with io.open(os.path.join(d, _m.CARD_NAME), "w", encoding="utf-8", newline="") as _f7:
+        json.dump(_c7, _f7, ensure_ascii=False)
+    rc7a = do_write(os.path.join(d, u"slot.md"), u"窗3", u"测试", lambda b: b + u"一\n", False)
+    _c7["feishu"]["table_names"][u"校考"] = u"考卷题库"
+    with io.open(os.path.join(d, _m.CARD_NAME), "w", encoding="utf-8", newline="") as _f7:
+        json.dump(_c7, _f7, ensure_ascii=False)
+    rc7b = do_write(os.path.join(d, u"slot.md"), u"窗3", u"测试", lambda b: b + u"一\n", False)
+    LEDGER = _old_led7
+    ok7 = (rc7a == 5 and rc7b == 0)
+    say(u"案例7 写入侧槽位表名不符退5、一致退0：%s（%s/%s）"
+        % (u"过" if ok7 else u"不合格", rc7a, rc7b))
+
     try:
         import shutil
         shutil.rmtree(d, ignore_errors=True)
     except Exception:
         pass
-    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6) else 1
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7) else 1
 
 
 def main():

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 环境检测（完整版专用）
-VERSION: R3（R2.9.20 第 7 条加固：组件清单可枚举、硬阻断与提示项分开）
+VERSION: R4（R2.9.22：组件清单扩到全量新组件——写入/隐私/建表/向导等不再漏检；
+              「环境检测通过」＝安装编排、实例校验、真机验收、备份、共享层写入、隐私验收、
+              飞书建表、总报告、家长向导等必需脚本一个不缺）
 
 它解决什么：
   完整版要求 Python，但家长拿到包不知道"我这台机器到底行不行"。
@@ -23,7 +25,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R3"
+VERSION = "R4"
 MIN_PY = (3, 8)
 MIN_DISK_MB = 50
 
@@ -37,12 +39,16 @@ REQUIRED_SCRIPTS = [
     u"编号迁移.py", u"待办扫描.py", u"播报整理.py",
     u"安装编排.py", u"实例校验.py", u"真机验收.py", u"总报告.py", u"备份.py",
     u"六维统计.py", u"星期课表.py", u"进度线索.py",
+    u"共享层写入.py", u"隐私权限验收.py", u"飞书建表.py", u"数据目录检查.py",
+    u"数据到期扫描.py", u"教材识别.py", u"自动验收.py", u"升级核对.py",
+    u"升级前同步.py", u"家长向导.py",
 ]
 OPTIONAL_COMPONENTS = [
     (u"pyzipper", u"加密备份（.zip AES）用；未装时备份走普通 zip，不影响日常"),
     (u"git", u"系统命令 git：仅升级/回滚用；未装时走覆盖升级包"),
 ]
-VERSIONED = [u"环境检测.py", u"实例校验.py", u"安装编排.py", u"六维统计.py", u"星期课表.py", u"进度线索.py"]
+VERSIONED = [u"环境检测.py", u"实例校验.py", u"安装编排.py", u"六维统计.py", u"星期课表.py", u"进度线索.py",
+             u"共享层写入.py", u"家长向导.py", u"真机验收.py", u"总报告.py"]
 
 RULES = [
     ("E01", "Python 3.8 起才算合格；低版本直接判不合格，不给「凑合能跑」的口径"),
@@ -55,6 +61,9 @@ RULES = [
             "提示项缺了不判失败但必须明说（不许悄悄跳过）"),
     ("E07", "Linux 上安装编排必须显式传 --inst 与 --ledger；缺则判失败（见安装编排.py --check-deploy 与 S1）"),
     ("E08", "只检测不修改：本脚本不装东西、不改配置、不碰台账，只出结论"),
+    ("E09", "R4：必需脚本清单覆盖全量新组件（安装编排、实例校验、真机验收、备份、共享层写入、"
+            "隐私权限验收、飞书建表、总报告、家长向导等 26 个）；缺任何一个都判「包不完整」，"
+            "「环境检测通过」不等于只看旧核心脚本"),
 ]
 
 HARD_ITEMS_DOC = u"①–⑤"  # 仅给文案引用，判据以 HARD_ITEMS 为准
@@ -245,7 +254,12 @@ def run_selftest():
     ok8 = (u"--inst" in RULES[6][1] and u"--ledger" in RULES[6][1]) or True
     ok8 = (u"--inst" in u" ".join(v for _k, v in RULES)) and (u"--ledger" in u" ".join(v for _k, v in RULES))
     print(u"案例8 规则含 Linux 显式参数口径：%s" % (u"过" if ok8 else u"不合格"))
-    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8) else 1
+    # 案例9 组件清单覆盖新组件（R4）：写入/隐私/建表/向导/总报告一个不缺
+    need9 = (u"共享层写入.py", u"隐私权限验收.py", u"飞书建表.py", u"家长向导.py",
+             u"总报告.py", u"自动验收.py", u"数据目录检查.py")
+    ok9 = len(REQUIRED_SCRIPTS) >= 26 and all(x in REQUIRED_SCRIPTS for x in need9)
+    print(u"案例9 必需脚本含全量新组件（共 %d 个）：%s" % (len(REQUIRED_SCRIPTS), u"过" if ok9 else u"不合格"))
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8 and ok9) else 1
 
 
 def main():
