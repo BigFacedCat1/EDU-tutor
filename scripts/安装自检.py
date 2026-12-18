@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R29（R2.9.15，2026-12-17；新增 ㊿ 飞书五表一次建齐）
+VERSION: R38（R2.9.24，2026-12-18；新增 ㊿·h 升级默认不写学情台账）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R37"
+VERSION = "R38"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1397,6 +1397,37 @@ if not os.path.exists(os.path.join(ROOT, "assets", u"学科外挂包-规则筛�
 add(u"㊿·g", u"R2.9.23 学科方法外挂包（math-models 试点，第63条）", not _m56,
     u"外挂包 11 件齐、模型库 6/6、基线诊断 5/5、候选 15 张过校验、SKILL 第63条与路由在" if not _m56
     else u"；".join(_m56[:3]))
+
+# ---------- ㊿·h R2.9.24 升级默认不写学情台账（--fill-progress 显式开关） ----------
+_m57 = []
+_up57 = os.path.join(ROOT, "scripts", u"覆盖升级.py")
+if not os.path.exists(_up57):
+    _m57.append(u"缺 scripts/覆盖升级.py")
+else:
+    _ut57 = rd(_up57)
+    for _kw57, _lb57 in (
+        (u"--fill-progress", u"缺 --fill-progress 显式开关"),
+        (u"FILL_PROGRESS", u"缺 FILL_PROGRESS 开关常量"),
+        (u"want_write = FILL_PROGRESS and not DRY", u"写入条件未绑定显式开关与 dry-run"),
+        (u"if hit and want_write:", u"写盘分支未受 want_write 控制"),
+        (u"升级默认不写学情台账", u"缺「默认不写学情台账」规则说明"),
+    ):
+        if _kw57 not in _ut57:
+            _m57.append(_lb57)
+    try:
+        _r57 = subprocess.run([sys.executable, _up57, "--rules"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=120)
+        _o57 = _r57.stdout or u""
+        if _r57.returncode != 0:
+            _m57.append(u"覆盖升级 --rules 退出码 %d" % _r57.returncode)
+        else:
+            if u"R35" not in _o57 or u"--fill-progress" not in _o57:
+                _m57.append(u"覆盖升级 --rules 未列出 R35 或 --fill-progress")
+    except Exception as _e57:
+        _m57.append(u"覆盖升级 --rules 跑不起来：%s" % _e57)
+add(u"㊿·h", u"R2.9.24 升级默认不写学情台账（--fill-progress 开关）", not _m57,
+    u"默认只出候选不写盘；写盘受 --fill-progress 与 not DRY 双重约束；R35 规则在" if not _m57
+    else u"；".join(_m57[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:

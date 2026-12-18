@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R16（R2.7.0，2026-12-15）
+VERSION: R17（R2.9.24，2026-12-18；第 4.5 步默认只出候选、不写学情台账，写要 --fill-progress）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R16"
+VERSION = "R17"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -64,9 +64,9 @@ RULES = [
     ("R15", "不给 --src 就自动从仓库取最新版：默认官方仓库，有 git 用 clone（顺带取 commit 短号写进交接单），没 git 或 clone 失败就用 zip 下载解压；每条通道最多重试 3 次"),
     ("R16", "已装目录本身是 git 仓库时，明确警告：直接 git pull 会绕过快照与学情保护，git clean 会把未跟踪的 本地学情-S卷.md 删掉，一律用本脚本"),
     ("R17", "R2.5 及更早只有规则、没有载体：升级时必补 _写入锁.md／_个人信息核对戳.md／_数据授权与留痕.md 三张纸，否则第 31／33／34 条空转；缺模板只警告不造假"),
-    ("R18", "课时进度表属数据活不属文件活：升级时先照模板建表，再自动回填七科册次/版次/印次，不让人从零录（规则 R19 给来源）"),
+    ("R18", "课时进度表属数据活不属文件活：升级默认只读旧来源出候选、不写学情台账（R2.9.24，规则 R35）；只有显式 --fill-progress 才照模板建表并回填七科册次/版次/印次（规则 R19 给来源）"),
     ("R19", "册次自动回填四个来源按优先级取：① 包外《教材页码对照表》版本登记表 ② 教材库 PDF 文件名（第 20 条命名）③ 错题库 CSV 的教材定位 ④ 旧日志的教材行；先到先得，只补空列"),
-    ("R20", "自动回填写入一律标 来源=升级自动读取·〈来源〉｜状态=待核：读到的进表不算已确认，三种时点仍由窗口 3 核一次；已有非空值一律不覆盖（幂等）"),
+    ("R20", "自动回填写入只在 --fill-progress 时发生，一律标 来源=升级自动读取·〈来源〉｜状态=待核：读到的进表不算已确认，三种时点仍由窗口 3 核一次；已有非空值一律不覆盖（幂等）"),
     ("R21", "脚本不做 OCR：机器上只有版权页照片、没有文字的科目，不猜不填，列进交接单「读不到的 N 科」并给两条补法（窗口读照片报一句／家长说一句）"),
     ("R22", "改规则暗号三段式：本地学情层「改规则暗号」节缺三段式说明的，升级时只追加三条说明，答案行一字不动、绝不写入包内"),
     ("R23", "错题编号一题一号：第 4.7 步调 编号迁移.py 把老号迁成「前缀-月日-流水」（HL／RJ／ZY／XK），已有合规号不动、幂等，写 _编号迁移表.md 留痕；脚本缺失或失败只记 TODO，不中断升级"),
@@ -80,6 +80,7 @@ RULES = [
     ("R32", "覆盖完自动跑版本归档边界校验：调 scripts/版本归档.py --check --json，确认热区只留当前版本、历史在冷区 archive 且默认不主动读取；不合规写进警告与交接单，不让历史膨胀混进升级后的运行时"),
     ("R33", "升级前必打回滚包：把已装技能目录整体压成 回滚包-<旧版本>-<时间>.zip（不含台账与教材 PDF），路径写进交接单；出事用 --rollback-pkg 一键退回整包。只回滚规则文件，不动台账与本地学情"),
     ("R34", "覆盖完自动跑唯一版本源校验（scripts/版本.py --json）：版本不一致或倒退即写警告，不许把新包装成旧版、也不许把版本号改小让检查通过"),
+    ("R35", "升级默认不写学情台账（R2.9.24）：第 4.5 步只读旧来源列候选清单（科目/拟填列/值/来源）并明示「若确认将写哪几行」，不建表不写盘；只有显式 --fill-progress 才照模板建表并只补空列，标 来源=升级自动读取·〈来源〉｜状态=待核；--dry-run 任何时候都不写"),
 ]
 
 # ---------- 参数 ----------
@@ -102,6 +103,9 @@ NO_FETCH = "--no-fetch" in sys.argv
 # R2.6.32：开发机核对落地用 --dev，打印全部过程；家长端默认只打印三板块回执，
 # 过程细节仍完整写进 LOG 与交接单，不丢信息。
 DEV = "--dev" in sys.argv
+# R2.9.24（R35）：升级默认不写学情台账。第 4.5 步课时进度回填默认只打印候选；
+# 要真写必须显式加 --fill-progress（或家长逐条确认后由窗口 3 回填）。
+FILL_PROGRESS = "--fill-progress" in sys.argv
 # R2.9.8：升级前同步门禁。agent 回读飞书后可把回读 json 经 --readback 透传，
 # 门禁据此直接核对；--strict-preup 要求缺回读（pending）也阻断，默认不阻断
 # （本地快照+回滚包兜底，飞书补推列入交接单）。
@@ -180,7 +184,7 @@ if RULES_MODE:
     print("=== 覆盖升级器 %s · 全部规则 ===" % VERSION)
     for no, r in RULES:
         print("%s  %s" % (no, r))
-    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑，家长端只打印三板块回执；加 --dev 开发模式，打印全部过程用于核对落地；加 --dry-run 只预演；--rollback <快照> 回滚本地学情；--rollback-pkg <回滚包.zip> 整包退回升级前的技能目录。")
+    print("\n默认行为：不带参数＝自动找包／找目录／找台账，然后真跑，家长端只打印三板块回执；升级默认不写学情台账，课时进度册次只出候选，确认写入加 --fill-progress；加 --dev 开发模式，打印全部过程用于核对落地；加 --dry-run 只预演；--rollback <快照> 回滚本地学情；--rollback-pkg <回滚包.zip> 整包退回升级前的技能目录。")
     sys.exit(0)
 
 # ---------- 回滚 ----------
@@ -790,8 +794,8 @@ else:
     say("跳过（没找到台账目录）")
 say("")
 
-# ---------- 4.5 课时进度：七科册次/版次/印次自动回填 ----------
-say("—— 第 4.5 步：课时进度七科，册次/版次/印次自动回填 ——")
+# ---------- 4.5 课时进度：七科册次/版次/印次只出候选，--fill-progress 才写 ----------
+say("—— 第 4.5 步：课时进度七科，册次/版次/印次只出候选（默认不写台账，确认加 --fill-progress）——")
 SUBJ = [(u"语文", [u"语文"]), (u"数学", [u"数学"]), (u"英语", [u"英语"]),
         (u"历史", [u"历史"]), (u"道法", [u"道法", u"道德与法治", u"政治"]),
         (u"地理", [u"地理"]), (u"生物", [u"生物"])]
@@ -974,19 +978,34 @@ if LEDGER and os.path.isdir(LEDGER):
                     log_n += 1
 say("旧日志     : %s" % (u"读到 %d 条教材行" % log_n if log_n else u"没有"))
 
-# 写入课时进度表：只补空列，不覆盖已有值
+# 写入课时进度表：默认只出候选、不写学情台账（R2.9.24，R35）；显式 --fill-progress 才写
 PG = os.path.join(LEDGER, u"课时进度.md") if (LEDGER and os.path.isdir(LEDGER)) else ""
-filled, still_missing = [], []
+filled, still_missing, cand_rows = [], [], []
+pg_wrote = False
 if PG:
     tpl_pg = os.path.join(SRC, "assets", u"台账模板", u"课时进度.md")
-    if not os.path.exists(PG):
-        if not DRY and os.path.exists(tpl_pg):
+    pg_exists = os.path.exists(PG)
+    want_write = FILL_PROGRESS and not DRY
+    base_text = ""
+    if pg_exists:
+        base_text = rd(PG)
+    elif os.path.exists(tpl_pg):
+        base_text = rd(tpl_pg)
+    if not pg_exists:
+        if want_write and os.path.exists(tpl_pg):
             shutil.copy2(tpl_pg, PG)
-        say("课时进度   : 缺 → %s" % (u"照模板新建（第 36 条七科表）" if os.path.exists(tpl_pg) else u"模板缺，未建"))
-    if os.path.exists(PG):
+            base_text = rd(PG)
+            say(u"课时进度   : 缺 → 照模板新建（第 36 条七科表）")
+        elif FILL_PROGRESS and DRY and os.path.exists(tpl_pg):
+            say(u"课时进度   : 缺 → 预演：真跑且带 --fill-progress 才会照模板新建")
+        elif os.path.exists(tpl_pg):
+            say(u"课时进度   : 缺 → 未新建（升级默认不写学情台账；确认后加 --fill-progress）")
+        else:
+            say(u"课时进度   : 缺 → 模板缺，未建")
+    if base_text:
         today = datetime.datetime.now().strftime("%Y-%m-%d")
         out, hit, exist = [], [], []
-        for ln in rd(PG).split("\n"):
+        for ln in base_text.split("\n"):
             if ln.strip().startswith("|"):
                 cells = ln.split("|")
                 if len(cells) >= 9:
@@ -994,10 +1013,13 @@ if PG:
                     d = found.get(sj) if sj else None
                     if d and (d.get("册次") or d.get("版本")):
                         chg = False
+                        planned = []
                         if not cells[2].strip() and d.get("册次"):
+                            planned.append((u"册次", d["册次"]))
                             cells[2] = u" %s " % d["册次"]
                             chg = True
                         if len(cells) > 3 and not cells[3].strip() and d.get("版本"):
+                            planned.append((u"版本", d["版本"]))
                             cells[3] = u" %s " % d["版本"]
                             chg = True
                         if chg:
@@ -1016,10 +1038,19 @@ if PG:
                             if len(cells) > 9:
                                 cells[9] = u" 待核 "
                             hit.append(sj)
+                            cand_rows.append((sj, planned, src_txt))
                             ln = u"|".join(cells)
                         elif cells[2].strip() or (len(cells) > 3 and cells[3].strip()):
                             exist.append(sj)
             out.append(ln)
+        if cand_rows:
+            say(u"候选清单   : 若确认将写 %d 科（默认不落盘）" % len(cand_rows))
+            for sj, planned, src_txt in cand_rows:
+                say(u"             - %s：%s｜来源=%s｜状态=待核"
+                    % (sj, u"、".join(u"%s=%s" % (k, v) for k, v in planned), src_txt))
+        if hit and want_write:
+            wr(PG, "\n".join(out))
+            pg_wrote = True
         # 统计仍未读到册次的科目（直接看单元格空不空，不靠 hit）
         body_lines = out
         for canon, alts in SUBJ:
@@ -1029,24 +1060,36 @@ if PG:
                 still_missing.append(canon)
             elif len(cells) > 2 and not cells[2].strip():
                 still_missing.append(canon)
-        if hit and not DRY:
-            wr(PG, "\n".join(out))
         filled = hit
         if hit:
-            say("课时进度   : 本次新填 %d 科（%s）" % (len(hit), u"、".join(hit)))
+            if pg_wrote:
+                say(u"课时进度   : 本次新填 %d 科（%s）[--fill-progress 已写盘]"
+                    % (len(hit), u"、".join(hit)))
+            elif DRY and FILL_PROGRESS:
+                say(u"课时进度   : 预演——带 --fill-progress 真跑时会写 %d 科（%s），本次未写盘"
+                    % (len(hit), u"、".join(hit)))
+            any_pg = os.path.exists(PG)
+            if not pg_wrote and not (DRY and FILL_PROGRESS):
+                if not any_pg:
+                    say(u"课时进度   : 有 %d 科可填；表未新建、未写盘（升级默认不写学情台账）" % len(hit))
+                else:
+                    say(u"课时进度   : 有 %d 科可填，但升级默认不写学情台账（未写盘）" % len(hit))
+                say(u"             确认写入：加 --fill-progress 重跑，或家长逐条确认后开窗口 3 回填")
         elif exist:
-            say("课时进度   : 七科里 %d 科已有册次，本次没动（幂等）" % len(exist))
+            say(u"课时进度   : 七科里 %d 科已有册次，本次没动（幂等）" % len(exist))
         else:
-            say("课时进度   : 没读到可填的值")
+            say(u"课时进度   : 没读到可填的值")
         if still_missing:
-            say("             还差 %d 科：%s" % (len(still_missing), u"、".join(still_missing)))
-            say("             补法：窗口 3 读教材版权页照片报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录")
+            say(u"             还差 %d 科：%s" % (len(still_missing), u"、".join(still_missing)))
+            say(u"             补法：窗口 3 读教材版权页照片报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录")
             TODO.append(u"课时进度缺 %d 科册次：%s（原机只有照片，脚本不做 OCR；开窗口 3 读一次即可）"
                         % (len(still_missing), u"、".join(still_missing)))
         else:
-            say("             七科册次全部到位，一科都不用重录")
+            say(u"             七科册次全部到位，一科都不用重录")
+    else:
+        say(u"课时进度   : 没有现成表也没有模板，跳过")
 else:
-    say("课时进度   : 跳过（没找到台账目录）")
+    say(u"课时进度   : 跳过（没找到台账目录）")
 say("")
 
 # ---------- 4.6 本地学情层的「改规则暗号」节：补三段式说明（只追加不动答案） ----------
@@ -1225,7 +1268,7 @@ say("")
 
 # ---------- 6.5 家长规则补充层（R26：只读不动） ----------
 # 每次发版改这一行：本次升级改动过的条号。补条号用字符串，比较用去空格后相等。
-CHANGED_RULES = ["26", "27", "40", "41"]
+CHANGED_RULES = []  # R2.9.24 本次未改 SKILL 编号规则，只改覆盖升级器规则 R35
 
 def read_rule_supplement(ledger):
     """只读家长规则补充层。返回 (路径, 基准版本, 有效行列表)。不写、不删、不合并。"""
@@ -1388,15 +1431,28 @@ body.append(u"1. 六窗各发一次口令（发完自动读提示词，不用贴
 body.append(u"2. 定时只在体检判 query 旧时重建——**具体重建哪几条看下面「二·五」体检单**，时间沿用家长设定，别只看时间点对不对")
 body.append(u"3. 回窗口 1 要五行回执")
 body.append(u"")
-if PG and not still_missing:
-    body.append(u"**课时进度：已全自动完成，不用重录。**七科册次／版次／印次全部从原机读回并写进 `课时进度.md`，来源列标「升级自动读取·〈来源〉」，状态列标「待核」。窗口 3 在换单元、换册次、月检前顺手核一次即可。")
-elif PG:
-    body.append(u"**另有 1 件数据活%s**：`课时进度.md` 已照模板建好，册次／版次／印次从原机自动读回 **%d 科**%s。**还差 %d 科：%s**——脚本不读照片，请窗口 3 看教材版权页报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录。"
+if PG and pg_wrote and not still_missing:
+    body.append(u"**课时进度：已按 --fill-progress 写入，不用重录。**七科册次／版次／印次从原机读回并写进 `课时进度.md`，来源列标「升级自动读取·〈来源〉」，状态列标「待核」。窗口 3 在换单元、换册次、月检前顺手核一次即可。")
+elif PG and pg_wrote:
+    body.append(u"**另有 1 件数据活%s**：已按 `--fill-progress` 写入 `课时进度.md`，册次／版次／印次从原机读回 **%d 科**%s。**还差 %d 科：%s**——脚本不读照片，请窗口 3 看教材版权页报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」，不用七科从头录。"
                 % (u"（已自动做完 %d／7）" % len(filled) if filled else u"（这台机上只有照片，脚本读不出字）",
                    len(filled), (u"（" + u"、".join(filled) + u"）") if filled else u"",
                    len(still_missing), u"、".join(still_missing) or u"—"))
     body.append(u"")
     body.append(u"　　（一句话就完事：开晚间日检发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
+elif PG and cand_rows:
+    body.append(u"**课时进度：本次只出候选，没写学情台账**（R2.9.24 起升级默认不写台账）。从原机读到 **%d 科**可填：%s。若确认写入，加 `--fill-progress` 重跑一次，或让窗口 3 按候选逐条回填%s"
+                % (len(cand_rows), u"、".join(x[0] for x in cand_rows),
+                   (u"；另还差 %d 科：%s，请窗口 3 读教材版权页或家长报一句。" % (len(still_missing), u"、".join(still_missing))) if still_missing else u"；七科候选已齐。"))
+elif PG:
+    if not os.path.exists(PG):
+        body.append(u"**课时进度**：本次未新建 `课时进度.md`（升级默认不写学情台账），也没有可自动读回的册次；缺 %d 科：%s。确认后加 `--fill-progress` 重跑，或开窗口 3 读教材版权页回填。"
+                    % (len(still_missing), u"、".join(still_missing) or u"—"))
+    else:
+        body.append(u"**另有 1 件数据活**：`课时进度.md` 现有内容未改（没有可自动读回的候选或升级默认不写台账）；**还差 %d 科：%s**——请窗口 3 看教材版权页报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」。"
+                    % (len(still_missing), u"、".join(still_missing) or u"—"))
+        body.append(u"")
+        body.append(u"　　（一句话就完事：开晚间日检发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
 body.append(u"")
 body.append(u"## 二·五、定时任务体检单（判五条 query 是新的还是老的）")
 body.append(u"")
