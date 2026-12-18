@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R36"
+VERSION = "R37"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1352,6 +1352,51 @@ else:
 add(u"㊿·f", u"R2.9.22 主要缺点六条（环境检测全组件/六维落盘/写入侧槽位/向导单步）", not _m55,
     u"环境检测 26 组件齐、六维 10 列固定落盘 8/8、写入侧槽位复核退5、向导单步引导" if not _m55
     else u"；".join(_m55[:3]))
+
+# ---------- ㊿·g R2.9.23 学科方法外挂包（math-models 试点，第 63 条） ----------
+_m56 = []
+_pk56 = os.path.join(ROOT, "packs", "math-models")
+if os.path.isdir(_pk56):
+    for _rel in ("PACK.md", "pack.json",
+                 os.path.join("assets", u"模型卡库模板.csv"),
+                 os.path.join("assets", u"基线测评批次模板.csv"),
+                 os.path.join("assets", u"作答明细模板.csv"),
+                 os.path.join("assets", u"模型掌握度快照模板.csv"),
+                 os.path.join("assets", u"方法选择决策表.json"),
+                 os.path.join("assets", u"七上数学-前两章-候选模型清单-15.csv"),
+                 os.path.join("references", u"数学-模型法-log.md"),
+                 os.path.join("scripts", u"模型库.py"),
+                 os.path.join("scripts", u"基线诊断.py")):
+        if not os.path.exists(os.path.join(_pk56, _rel)):
+            _m56.append(u"外挂包缺文件：%s" % _rel)
+    for _sc, _kw in ((u"模型库.py", u"全部通过（6/6）"), (u"基线诊断.py", u"全部通过（5/5）")):
+        _sp56 = os.path.join(_pk56, "scripts", _sc)
+        if os.path.exists(_sp56):
+            _r56 = subprocess.run([sys.executable, _sp56, "--selftest"], capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=300)
+            if _r56.returncode != 0 or _kw not in (_r56.stdout or u""):
+                _m56.append(u"%s 回归未过（退码 %d，需含 %s）" % (_sc, _r56.returncode, _kw))
+            _r56r = subprocess.run([sys.executable, _sp56, "--rules"], capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace", timeout=120)
+            if _r56r.returncode != 0:
+                _m56.append(u"%s --rules 不可用" % _sc)
+    _ck56 = os.path.join(_pk56, "scripts", u"模型库.py")
+    _cand56 = os.path.join(_pk56, "assets", u"七上数学-前两章-候选模型清单-15.csv")
+    if os.path.exists(_ck56) and os.path.exists(_cand56):
+        _r56c = subprocess.run([sys.executable, _ck56, "--check", _cand56], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=120)
+        if _r56c.returncode != 0:
+            _m56.append(u"候选 15 张模型卡校验未过（退码 %d）" % _r56c.returncode)
+else:
+    _m56.append(u"缺 packs/math-models 外挂包目录")
+_sk56 = rd(SK)
+if u"63. **学科方法外挂包" not in _sk56 or u"packs/math-models/PACK.md" not in _sk56:
+    _m56.append(u"SKILL 缺第 63 条或外挂包路由")
+if not os.path.exists(os.path.join(ROOT, "assets", u"学科外挂包-规则筛选清单.md")):
+    _m56.append(u"缺 assets/学科外挂包-规则筛选清单.md")
+add(u"㊿·g", u"R2.9.23 学科方法外挂包（math-models 试点，第63条）", not _m56,
+    u"外挂包 11 件齐、模型库 6/6、基线诊断 5/5、候选 15 张过校验、SKILL 第63条与路由在" if not _m56
+    else u"；".join(_m56[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:

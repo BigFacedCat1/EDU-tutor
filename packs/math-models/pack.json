@@ -1,0 +1,14 @@
+{
+  "schema": "edu-tutor-pack/v1",
+  "pack_id": "math-models",
+  "name": "数学 · 模型学习法与模型解题法（外挂包）",
+  "version": "P1.0",
+  "pack_script_version": "R1",
+  "min_kernel": "R2.9.23",
+  "subjects": ["数学"],
+  "entry": "PACK.md",
+  "scripts": ["scripts/模型库.py", "scripts/基线诊断.py"],
+  "assets": ["assets/模型卡库模板.csv", "assets/基线测评批次模板.csv", "assets/作答明细模板.csv", "assets/模型掌握度快照模板.csv", "assets/模型卡-MD模板.md", "assets/方法选择决策表.json", "assets/七上数学-前两章-候选模型清单-15.csv"],
+  "data_dirs": ["学情台账/模型库", "学情台账/基线测评"],
+  "notes": "可选外挂包：内核不装学科知识；未装/未启用时内核照常运行。"
+}
