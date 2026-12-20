@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 唯一版本源（版本号的单一真相）
-VERSION: R1
+VERSION: R3
 
 它解决什么：
   版本号原先散落在 SKILL.md 版本行、各脚本 docstring、README、安装与升级指令、
@@ -21,6 +21,8 @@ VERSION: R1
   V4 历史不可篡改：archive/版本沿革.md 里出现过的最高版本是下限，当前低于它即不合格。
   V5 文件名里的版本是历史命名：assets/会话切换头-R2.5.md 这类名字带旧号，不代表内容版本，
      内容版本由本文件校验；不改名以免断链。
+  V9 当前版本只一处：活跃文档与 assets 里写死的当前版本号必须等于 SKILL_VERSION；
+     正文里「（R2.9.x 新增）」这类规则引入记录是历史标注，不是当前版本，不参与比对。
 
 用法：
   python scripts\\版本.py                 # 人读：一致性校验结论
@@ -38,12 +40,12 @@ try:
 except Exception:
     pass
 
-VERSION = "R2"
+VERSION = "R3"
 
 # ================================================================
 # 唯一版本源：升版只改这里，别处不许再写死版本号
 # ================================================================
-SKILL_VERSION = "R2.9.24"
+SKILL_VERSION = "R2.9.25"
 WORKFLOW_VERSION = "V2.1.3"
 
 # 各脚本"最低可接受版本"。只作下限用：脚本自己升到更高版本一律判合格。
@@ -92,6 +94,7 @@ RULES = [
     ("V6", "基线表必须覆盖 scripts 下每个脚本；新增脚本漏登记即不合格，防止无人校验"),
     ("V7", "自检项数以安装自检.py 输出为准：文档不许写死「33 项」这类数字，要引用脚本"),
     ("V8", "升级流程只在《安装与升级指令.md》定义一次，别处一律指向它，不重复写步骤"),
+    ("V9", "当前版本只一处：活跃文档与 assets 里写死「版本=／版本：／当前版本：／技能版本：／skill_version」的，必须等于 SKILL_VERSION；括号里的历史标注不算"),
 ]
 
 # 唯一升级流程的权威文件（别的文件只许指向它）
@@ -216,6 +219,34 @@ ACTIVE_DOCS = [
 ]
 
 
+# V9：会被读成「当前版本」的硬编码位置（assets 下模板里的历史标注不在此列）
+V9_PATTERNS = [
+    re.compile(r"(?:^|\n)\s*>?\s*(?<!基准)(?<!上一)版本\s*\**\s*[=：:]\s*\**\s*(R[0-9][0-9.]*)"),
+    re.compile(r"当前(?:技能)?版本\**\s*[：:]\s*\**\s*(R[0-9][0-9.]*)"),
+    re.compile(r"技能版本\**\s*[：:]\s*\**\s*(R[0-9][0-9.]*)"),
+    re.compile(r'"skill_version"\s*:\s*"(R[0-9][0-9.]*)"'),
+]
+
+
+def v9_scan():
+    """返回 [(相对路径, 版本值, 命中片段)]：活跃文档与 assets 里写死的当前版本号。"""
+    hits = []
+    targets = [u"SKILL.md", u"README.md", UPGRADE_DOC]
+    adir = os.path.join(ROOT, "assets")
+    for dp, dn, fn in os.walk(adir):
+        for x in sorted(fn):
+            if x.lower().endswith((".md", ".json")):
+                targets.append(os.path.relpath(os.path.join(dp, x), ROOT).replace("\\", "/"))
+    for rel in targets:
+        t = rd(rel)
+        if not t:
+            continue
+        for pat in V9_PATTERNS:
+            for m in pat.finditer(t):
+                hits.append((rel, m.group(1), m.group(0).strip()[:40]))
+    return hits
+
+
 def check():
     issues = []
     warn = []
@@ -310,6 +341,12 @@ def check():
         for m in re.finditer(DOCCOUNT_PATTERN, t):
             issues.append(u"%s 写死「%s」——核对项数以《%s》为准，不许写死（V7）"
                           % (rel, m.group(0), UPGRADE_DOC))
+
+    # V9：活跃文档与 assets 里写死的「当前版本」必须等于 SKILL_VERSION
+    for rel, got, frag in v9_scan():
+        if got != SKILL_VERSION:
+            issues.append(u"%s 写死当前版本 %s（%s），与唯一版本源 %s 不一致 —— 当前版本只一处（V9）"
+                          % (rel, got, frag, SKILL_VERSION))
 
     return {
         "ok": not issues,
