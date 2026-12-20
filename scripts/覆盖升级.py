@@ -1439,7 +1439,7 @@ elif PG and pg_wrote:
                    len(filled), (u"（" + u"、".join(filled) + u"）") if filled else u"",
                    len(still_missing), u"、".join(still_missing) or u"—"))
     body.append(u"")
-    body.append(u"　　（一句话就完事：开晚间日检发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
+    body.append(u"　　（一句话就完事：开晚间日检发 `大脸猫·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
 elif PG and cand_rows:
     body.append(u"**课时进度：本次只出候选，没写学情台账**（R2.9.24 起升级默认不写台账）。从原机读到 **%d 科**可填：%s。若确认写入，加 `--fill-progress` 重跑一次，或让窗口 3 按候选逐条回填%s"
                 % (len(cand_rows), u"、".join(x[0] for x in cand_rows),
@@ -1452,7 +1452,7 @@ elif PG:
         body.append(u"**另有 1 件数据活**：`课时进度.md` 现有内容未改（没有可自动读回的候选或升级默认不写台账）；**还差 %d 科：%s**——请窗口 3 看教材版权页报一句，或家长说一句「〈科目〉〈册次〉〈版本〉」。"
                     % (len(still_missing), u"、".join(still_missing) or u"—"))
         body.append(u"")
-        body.append(u"　　（一句话就完事：开晚间日检发 `家教·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
+        body.append(u"　　（一句话就完事：开晚间日检发 `大脸猫·晚间日检｜读教材版权页照片，回填课时进度七科册次`，它读图回填，不用你打字）")
 body.append(u"")
 body.append(u"## 二·五、定时任务体检单（判五条 query 是新的还是老的）")
 body.append(u"")
@@ -1468,7 +1468,7 @@ if TCHECK:
         if _it.get("state") == "new":
             continue
         _nm = {"E": u"今日学习", "A": u"课堂答疑", "B": u"晚间日检",
-               "C": u"周 · 月检", "D": u"睡前阅读"}.get(_it.get("no"), u"")
+               "C": u"周·月检", "D": u"睡前阅读"}.get(_it.get("no"), u"")
         _why = _it.get("why") if _it.get("state") == "old" else u"戳里没这条"
         body.append(u"　- %s %s：%s" % (_it.get("no"), _nm, _why))
     if _rb:
@@ -1484,9 +1484,9 @@ body.append(u"> **R2.6.36 起推送时间可自定义（旧机升级看这里）
 body.append(u"")
 body.append(u"## 三、六段口令（逐字复制，别改字）")
 body.append(u"")
-for cmd, win in [(u"家教·今日学习", u"今日学习"), (u"家教·课堂答疑", u"课堂答疑"),
-                 (u"家教·晚间日检", u"晚间日检"), (u"家教·周月检", u"周月检"),
-                 (u"家教·校考分析", u"校考分析"), (u"家教·系统", u"系统规则")]:
+for cmd, win in [(u"大脸猫·今日学习", u"今日学习"), (u"大脸猫·课堂答疑", u"课堂答疑"),
+                 (u"大脸猫·晚间日检", u"晚间日检"), (u"大脸猫·周月检", u"周月检"),
+                 (u"大脸猫·校考分析", u"校考分析"), (u"大脸猫·系统", u"系统规则")]:
     body.append(u"- `%s` → %s" % (cmd, win))
 body.append(u"")
 body.append(u"每次只回三行：`窗名`（简称） / `已开启｜一句话功能` / `共享层：…`。吐全文或列条款＝没装好。")

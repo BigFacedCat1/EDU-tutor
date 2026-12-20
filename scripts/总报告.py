@@ -273,7 +273,7 @@ def build_report(states, now=None, card=None):
         card = load_json(CARD_NAME) if LEDGER else {}
     instance = card.get("instance_id", u"")
 
-    L = [u"# 大脸猫 AI 家教 · 总报告", u"", u"更新时间：%s" % now, u""]
+    L = [u"# 大脸猫·总报告", u"", u"更新时间：%s" % now, u""]
     if instance:
         L.append(u"本机实例：%s" % instance)
         L.append(u"")

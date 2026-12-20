@@ -135,7 +135,7 @@ def run_wizard():
 
     data = default_answer()
     if not USE_DEFAULTS:
-        print(u"大脸猫 AI 家教 · 一次性向导（直接回车＝采用括号里的建议）")
+        print(u"大脸猫·一次性向导（直接回车＝采用括号里的建议）")
         data["child_nickname"] = ask(u"1) 怎么称呼孩子（孩子）：", u"孩子")
         g = ask(u"2) 孩子几年级？回 1 初一/2 初二/3 初三（1）：", u"1")
         data["grade"] = {"1": GRADES[0], "2": GRADES[1], "3": GRADES[2]}.get(g, GRADES[0])
@@ -210,7 +210,7 @@ def build_status(data):
     checks = handoff.get("checks", {})
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    L = [u"# 大脸猫 AI 家教 · 状态页", u"", u"更新时间：%s" % now, u""]
+    L = [u"# 大脸猫·状态页", u"", u"更新时间：%s" % now, u""]
     L.append(u"孩子：%s（%s）" % (data.get("child_nickname"), data.get("grade")))
     if card.get("instance_id"):
         L.append(u"本机实例：%s" % card.get("instance_id"))
@@ -354,7 +354,7 @@ def build_report(data):
         "": u"还没跑升级核对，先跑一次确认状态。",
     }.get(status, status)
 
-    L = [u"# 大脸猫 AI 家教 · 一页式家长报告", u"", u"日期：%s" % now, u""]
+    L = [u"# 大脸猫·一页式家长报告", u"", u"日期：%s" % now, u""]
     L.append(u"孩子：%s（%s）" % (data.get("child_nickname"), data.get("grade")))
     L.append(u"")
     L.append(u"## 系统状态")

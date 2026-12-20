@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R38（R2.9.24，2026-12-18；新增 ㊿·h 升级默认不写学情台账）
+VERSION: R39（R2.9.26，2026-12-20；品牌更名大脸猫学习工具＋口令改大脸猫·XX，㉓改为查旧名残留）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R38"
+VERSION = "R39"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -142,7 +142,7 @@ add(u"①", u"版本行", ok1, d1)
 
 # ② 第 35 条与六句口令
 s = rd(SK) if os.path.exists(SK) else ""
-CMDS = [u"家教·今日学习", u"家教·课堂答疑", u"家教·晚间日检", u"家教·周月检", u"家教·校考分析", u"家教·系统"]
+CMDS = [u"大脸猫·今日学习", u"大脸猫·课堂答疑", u"大脸猫·晚间日检", u"大脸猫·周月检", u"大脸猫·校考分析", u"大脸猫·系统"]
 miss = [c for c in CMDS if c not in s]
 add(u"②", u"第 35 条与六句开窗口令", (u"35. **开窗口令" in s) and not miss,
     u"第 35 条在" if (u"35. **开窗口令" in s and not miss) else (u"缺：" + u"、".join(miss) if miss else u"缺第 35 条"))
@@ -262,7 +262,7 @@ if pg_real and os.path.exists(pg_real):
         # 册次空是「数据还没补」（多半原机只有版权页照片），不判升级失败，判需人工：
         # 规则不松（点名几科），但不让家长看到「升级未完成」而以为文件坏了
         add(u"⑬", u"课时进度（第 36 条）", False,
-            u"待补册次：%s —— 开窗口 3 发「家教·晚间日检｜读教材版权页照片，回填课时进度七科册次」"
+            u"待补册次：%s —— 开窗口 3 发「大脸猫·晚间日检｜读教材版权页照片，回填课时进度七科册次」"
             % u"、".join(blanks), skip=True)
     else:
         add(u"⑬", u"课时进度（第 36 条）", ok36 and subj == 7,
@@ -462,8 +462,8 @@ add(u"㉒", u"对外只说窗名", not miss22,
 
 
 # ㉓ 窗名统一（第 13 条）：六个全名齐、无少空格写法、旧称作废
-NAMES = [u"大脸猫 AI 家教 · 今日学习", u"大脸猫 AI 家教 · 课堂答疑", u"大脸猫 AI 家教 · 晚间日检",
-         u"大脸猫 AI 家教 · 周 · 月检", u"大脸猫 AI 家教 · 校考分析", u"大脸猫 AI 家教系统"]
+NAMES = [u"大脸猫·今日学习", u"大脸猫·课堂答疑", u"大脸猫·晚间日检",
+         u"大脸猫·周·月检", u"大脸猫·校考分析", u"大脸猫学习工具"]
 miss_name = [n for n in NAMES if n not in s]
 bad23 = []
 for root_, dns, fns in os.walk(ROOT):
@@ -476,9 +476,11 @@ for root_, dns, fns in os.walk(ROOT):
             continue          # 历史记录保留原样
         t_ = rd(os.path.join(root_, fn))
         if (u"大脸猫" + u"AI" + u"家教") in t_:
-            bad23.append(fn + u"（AI 前后少空格）")
-        if (u"周" + u"·" + u"月检") in t_:
-            bad23.append(fn + u"（间隔号两侧少空格）")
+            bad23.append(fn + u"（旧品牌名残留）")
+        if (u"家教" + u"·") in t_:
+            bad23.append(fn + u"（旧口令前缀残留）")
+        if (u"周" + u" · " + u"月检") in t_:
+            bad23.append(fn + u"（旧窗名空格残留）")
 if s.count(u"教务办公室") > 3:
     bad23.append(u"SKILL 出现「教务办公室」%d 处（只许在作废说明里，最多 3）" % s.count(u"教务办公室"))
 if w6 and w6.count(u"学习台") > 2:
@@ -491,7 +493,7 @@ if bad23:
 if u"全名" not in rd(TEST):
     miss23.append(u"验收 Z21 未提全名念读")
 add(u"㉓", u"窗名统一（第 13 条）", not miss23,
-    u"六全名齐、无少空格写法、旧称作废、Z21 含全名" if not miss23 else u"缺：" + u"；".join(miss23))
+    u"六全名齐、无旧名/旧口令残留、旧称作废、Z21 含全名" if not miss23 else u"缺：" + u"；".join(miss23))
 
 # ㉔ 家长规则补充层（第 26 条 ⑬–⑮，R2.6.20）
 miss24 = []
@@ -607,7 +609,7 @@ add(u"㉙", u"图片覆盖＋回执三板块（R2.6.30）", not miss29,
 # ㉚ 命名请求统一应答（R2.6.33）
 miss30 = []
 hs_t = rd(os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md"))
-for k_ in (u"命名请求统一应答", u"会话标题我改不了", u"家教·今日学习"):
+for k_ in (u"命名请求统一应答", u"会话标题我改不了", u"大脸猫·今日学习"):
     if k_ not in hs_t:
         miss30.append(u"话术缺「%s」" % k_)
 if u"45." not in skill_t:
@@ -617,7 +619,7 @@ add(u"㉚", u"命名请求统一应答（R2.6.33）", not miss30,
 
 # ㉛ 完整触发句（R2.6.34：裸口令不触发，必须带技能名）
 miss31 = []
-for k_ in (u"用 edu-tutor，家教·今日学习", u"裸发", u"R2.6.34"):
+for k_ in (u"用 edu-tutor，大脸猫·今日学习", u"裸发", u"R2.6.34"):
     if k_ not in hs_t:
         miss31.append(u"话术缺「%s」" % k_)
 if u"R2.6.34" not in skill_t:

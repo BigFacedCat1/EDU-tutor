@@ -172,7 +172,7 @@ def build_plan_text(contract, plan):
     L.append(u"")
     L.append(u"> 生成：%s ｜ 契约：assets/五表字段契约.json（%s）" %
              (plan["generated_at"], plan["schema"]))
-    L.append(u"> 用法：在「大脸猫 AI 家教系统」窗，家长做一次飞书授权；窗口按下面整段执行。")
+    L.append(u"> 用法：在「大脸猫学习工具」窗，家长做一次飞书授权；窗口按下面整段执行。")
     L.append(u"")
     L.append(u"```text")
     L.append(u"任务：飞书五表一次建齐（只过一次授权，建完自校验）")

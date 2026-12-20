@@ -82,7 +82,7 @@ REG_PLAN_SCHEMA = "edu-instance-registry-plan/v1"
 REG_PLAN_MD = u"_实例登记口令.md"
 REG_PLAN_JSON = u"_实例登记计划.json"
 REG_READBACK_DEF = u"_实例登记回读.json"
-REG_BASE_NAME = u"大脸猫 AI 家教 · 实例登记（全局唯一）"
+REG_BASE_NAME = u"大脸猫·实例登记（全局唯一）"
 REG_TABLE_NAME = u"实例登记"
 REG_FIELDS = [u"实例ID", u"Base Token", u"状态", u"登记日期", u"备注"]
 REG_ACTIVE = (u"在用", u"active", u"已登记")
@@ -410,7 +410,7 @@ def build_registry_plan(card, base_id):
 
 def build_registry_plan_text(plan):
     iid, base = plan["instance_id"], plan["base_id"]
-    L = [u"# 实例全局登记 · 口令（整段复制到「大脸猫 AI 家教系统」窗执行）", u"",
+    L = [u"# 实例全局登记 · 口令（整段复制到「大脸猫学习工具」窗执行）", u"",
          u"> 生成：%s ｜ 实例 %s ｜ Base %s" % (plan["generated_at"], iid, base),
          u"> 飞书全局登记表是跨机器、跨账号的唯一真相；本机索引只是辅助，不算数。", u"",
          u"```text",
