@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R17（R2.9.24，2026-12-18；第 4.5 步默认只出候选、不写学情台账，写要 --fill-progress）
+VERSION: R18（R2.9.28，2026-12-21；第 64 条：升级后生成每周自动备份任务计划并列入交接待办）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R17"
+VERSION = "R18"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -1268,7 +1268,7 @@ say("")
 
 # ---------- 6.5 家长规则补充层（R26：只读不动） ----------
 # 每次发版改这一行：本次升级改动过的条号。补条号用字符串，比较用去空格后相等。
-CHANGED_RULES = []  # R2.9.24 本次未改 SKILL 编号规则，只改覆盖升级器规则 R35
+CHANGED_RULES = ["13", "46", "52", "56", "64"]  # R2.9.28：每周学情自动备份并入系统规则与安装流程
 
 def read_rule_supplement(ledger):
     """只读家长规则补充层。返回 (路径, 基准版本, 有效行列表)。不写、不删、不合并。"""
@@ -1376,6 +1376,33 @@ if VCHECK:
 else:
     say("[版本源] 没跑成（不影响覆盖），交接单会写「未校验」")
 
+# ---------- 6.9 每周自动备份任务计划（R2.9.28 第 64 条：老用户升级也补做） ----------
+say("—— 第 6.9 步：每周自动备份任务计划（第 64 条）——")
+WCHECK = {}
+if LEDGER and os.path.isdir(LEDGER) and not DRY:
+    try:
+        _bp = os.path.join(SRC, "scripts", u"备份.py")
+        if os.path.isfile(_bp):
+            _r = subprocess.run([sys.executable, _bp, "--weekly-plan", "--ledger", LEDGER],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            _pp = os.path.join(LEDGER, u"_每周自动备份任务.json")
+            if _r.returncode == 0 and os.path.isfile(_pp):
+                WCHECK = json.loads(rd(_pp))
+                say("[每周备份] 已生成任务计划：%s｜时点：%s｜待窗口 6 建 W 并回读" %
+                    (WCHECK.get("title") or u"大脸猫学习工具（每周自动备份）",
+                     WCHECK.get("schedule_spoken") or u"每周日 22:30"))
+            else:
+                say("[每周备份] 计划生成失败（不影响覆盖）：%s" %
+                    (u"" .join((_r.stdout or _r.stderr or u"").strip().splitlines()[:2])[:120]))
+                WARN.append(u"每周自动备份任务计划生成失败")
+        else:
+            say("[每周备份] 缺 scripts/备份.py，跳过（不影响覆盖）")
+    except Exception as e:
+        say("[每周备份] 没跑成（不影响覆盖）：%s" % e)
+        WARN.append(u"每周自动备份任务计划未生成")
+else:
+    say("（预演或无台账，不生成每周自动备份任务计划）")
+
 # ---------- 7. 交接单 ----------
 say("—— 第 7 步：生成升级交接单 ——")
 todo = []
@@ -1383,6 +1410,7 @@ todo.append(u"六窗各发一句口令即自动读提示词（不用贴长文；
 todo.append(u"定时只在体检判 query 旧时重建，时间沿用家长设定（脚本碰不到定时；体检判要重建 %d 条：%s）" %
             (len(TCHECK.get("rebuild") or []), u"、".join(TCHECK.get("rebuild") or []) or u"无"))
 todo.append(u"窗口 1 出五行装载回执（学生／教材／学情／题库／缺项）")
+todo.append(u"每周自动备份 W（第 64 条）：系统规则窗照 学情台账/_每周自动备份任务口令.md 建 W（每周日 22:30），get_cron_job 回读存 _每周自动备份回读.json，跑 备份.py --weekly-verify 退出 0 才算完成")
 
 handoff_p = os.path.join(LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(INST),
                          u"_升级交接-%s.md" % snap_time())
@@ -1502,6 +1530,13 @@ body.append(u"| C 周月检 | 周五 19:00 | 检前跑 `--all`；给窗口 3 的
 body.append(u"| D 睡前阅读 | 每天 21:40 | 无写入，末行「共享层：无写入（睡前阅读）」 |")
 body.append(u"")
 body.append(u"重建只换 query 文本，schedule 沿用家长按第 46 条设定的时间；新装机器由家长发「设定推送时间」建五条。")
+body.append(u"")
+body.append(u"### W 每周学情自动备份（第 64 条，系统规则窗建）")
+body.append(u"")
+body.append(u"- 标题：`大脸猫学习工具（每周自动备份）`；时点：每周日 22:30（cron `30 22 * * 0`，Asia/Shanghai）；默认 `runtime_type=2`（本地）。")
+body.append(u"- 口令单：`学情台账/_每周自动备份任务口令.md`；计划：`学情台账/_每周自动备份任务.json`。")
+body.append(u"- 系统规则窗照口令单用 `create_cron_job` 建 → `get_cron_job` 回读存 `_每周自动备份回读.json` → 跑 `python scripts\\备份.py --weekly-verify \"学情台账\\_每周自动备份回读.json\" --ledger \"学情台账\"`，退出 0 才算完成。")
+body.append(u"- 升级器已生成计划（若配置了备份目标/密码文件请检查 `学情台账/_备份配置.json`；密码文件缺失会报错，不降级）。")
 body.append(u"")
 body.append(u"## 五、自检与欠账")
 body.append(u"")

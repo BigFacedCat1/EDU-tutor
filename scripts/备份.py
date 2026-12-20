@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 台账备份、灾难恢复与恢复演练
-VERSION: R2（R2.9.2，2026-12-15；外部评审 P1-5）
+VERSION: R3（R2.9.28，2026-12-21；新增每周自动备份：--auto / --weekly-plan / --weekly-verify）
+R2（R2.9.2，2026-12-15；外部评审 P1-5）
 
 为什么有它：备份只存在同一块盘、或同一台云机器的另一个目录里，等于没备份——
 盘坏、勒索病毒、误删、云实例销毁，源和副本可能一起没。R1 只把台账打成普通 zip，
@@ -24,10 +25,13 @@ VERSION: R2（R2.9.2，2026-12-15；外部评审 P1-5）
   python scripts\\备份.py --drill  --from "E:\\...\\学情台账-时间.zip" --ledger "D:\\学情台账"
       [--password 口令]
   python scripts\\备份.py --status --ledger "D:\\学情台账"
+  python scripts\\备份.py --auto --ledger "D:\\学情台账"       # 每周自动备份（读配置/向导答案，再回退默认）
+  python scripts\\备份.py --weekly-plan --ledger "D:\\学情台账" [--runtime 2]
+  python scripts\\备份.py --weekly-verify "D:\\...\\_每周自动备份回读.json" --ledger "D:\\学情台账"
   python scripts\\备份.py --rules / --selftest
-退出码：0 成功｜2 不通过（同盘/非灾难恢复/校验不一致/超期）｜3 参数错｜4 备份读不到
+退出码：0 成功｜2 不通过（同盘/非灾难恢复/校验不一致/超期/回读不符）｜3 参数错｜4 备份读不到/计划或回读文件读不到
 """
-import io, os, sys, zipfile, shutil, hashlib, tempfile, datetime, json
+import io, os, sys, zipfile, shutil, hashlib, tempfile, datetime, json, re
 
 for _s in ("stdout", "stderr"):
     try:
@@ -35,13 +39,25 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R2"
+VERSION = "R3"
 MANIFEST_NAME = u"_备份manifest.json"
 MANIFEST_SCHEMA = "edu-backup-manifest/v1"
 MEDIA_TYPES = ("internal", "removable", "offsite", "cloud")
+WEEKLY_TITLE = u"大脸猫学习工具（每周自动备份）"
+WEEKLY_CRON = u"30 22 * * 0"
+WEEKLY_SPOKEN = u"每周日 22:30"
+WEEKLY_SCHEMA = "edu-weekly-backup-task/v1"
+AUTO_STATE = u"_自动备份状态.json"
+WEEKLY_PLAN_JSON = u"_每周自动备份任务.json"
+WEEKLY_PLAN_MD = u"_每周自动备份任务口令.md"
+WEEKLY_READBACK = u"_每周自动备份回读.json"
+WEEKLY_CUES = [u"本次请求是由「大脸猫学习工具（每周自动备份）」定时任务到时触发的",
+               u"--auto", u"本机没有学情台账", u"共享层"]
 # 只有「可移动介质」或「异机/异地」才算灾难恢复；本机异盘仍只防单盘损坏，
 # 同一云实例另一个目录连异盘都算不上。
 DISASTER_MEDIA = ("removable", "offsite")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 
 try:
     import pyzipper
@@ -192,7 +208,7 @@ def verify_zip_against_manifest(z, manifest):
     return problems
 
 
-def do_backup(led, to, media, password, encrypted_media):
+def do_backup(led, to, media, password, encrypted_media, for_auto=False):
     if not led or not os.path.isdir(led):
         print(u"台账目录不存在：%s" % led)
         return 3
@@ -281,7 +297,7 @@ def do_backup(led, to, media, password, encrypted_media):
     print(u"回执：%s" % rp)
     if not is_disaster:
         print(u"  ⚠ 这份不算灾难恢复：再造一份到移动硬盘/异机（--media offsite 或 removable）。")
-        return 2
+        return 0 if for_auto else 2
     return 0
 
 
@@ -392,6 +408,278 @@ def do_status(led):
     return 2 if stale else 0
 
 
+# ---------- 每周自动备份（R3，第 64 条）----------
+def load_json_file(p):
+    if not p or not os.path.exists(p):
+        return {}, u""
+    try:
+        with io.open(p, "r", encoding="utf-8-sig") as f:
+            return json.load(f), u""
+    except Exception as e:
+        return {}, u"%s：%s" % (p, e)
+
+
+def auto_settings(led):
+    """按优先级取自动备份配置：_备份配置.json → _家长向导答案.json → 台账同级默认目录。
+    返回 (cfg, err)。err == 'DISABLED' 表示家长明确关掉。"""
+    led = os.path.abspath(led)
+    cfg = {}
+    cp = os.path.join(led, u"_备份配置.json")
+    if os.path.exists(cp):
+        cfg, err = load_json_file(cp)
+        if err:
+            return None, u"_备份配置.json 读不了：%s" % err
+        if cfg.get("enabled") is False:
+            return None, u"DISABLED"
+    target = (cfg.get("target") or u"").strip()
+    if not target:
+        ap = os.path.join(led, u"_家长向导答案.json")
+        ans, _e = load_json_file(ap)
+        target = (ans.get("backup_target") or u"").strip()
+    fallback = False
+    if not target:
+        target = os.path.join(os.path.dirname(led),
+                              os.path.basename(led) + u"-每周备份")
+        fallback = True
+    if not os.path.isabs(target):
+        target = os.path.abspath(os.path.join(led, target))
+    media = (cfg.get("media") or "internal").strip()
+    if media not in MEDIA_TYPES:
+        return None, u"_备份配置.json 的 media 只认 %s" % u"、".join(MEDIA_TYPES)
+    if fallback:
+        media = "internal"
+    pwd_file = (cfg.get("password_file") or u"").strip()
+    password = u""
+    if pwd_file:
+        if not os.path.isabs(pwd_file):
+            pwd_file = os.path.abspath(os.path.join(led, pwd_file))
+        if not os.path.isfile(pwd_file):
+            return None, u"密码文件不存在：%s；先补齐密码文件，绝不静默改成不加密" % pwd_file
+        try:
+            with io.open(pwd_file, "r", encoding="utf-8-sig") as f:
+                password = (f.readline() or u"").strip()
+        except Exception as e:
+            return None, u"密码文件读不了：%s" % e
+        if not password:
+            return None, u"密码文件是空的：%s" % pwd_file
+    return {"target": target, "media": media, "password": password,
+            "password_file": pwd_file, "encrypted_media": bool(cfg.get("encrypted_media")),
+            "fallback": fallback}, u""
+
+
+def do_auto(led):
+    if not led or not os.path.isdir(led):
+        print(u"本机没有学情台账：%s；不执行自动备份" % (led or u"（未给 --ledger）"))
+        return 3
+    cfg, err = auto_settings(led)
+    if err == u"DISABLED":
+        print(u"自动备份已关闭（_备份配置.json enabled=false），本次跳过。")
+        return 0
+    if err:
+        print(u"[自动备份失败] " + err)
+        return 3
+    print(u"自动备份目标：%s（media=%s%s）" % (
+        cfg["target"], cfg["media"], u"，默认目录" if cfg["fallback"] else u""))
+    t0 = datetime.datetime.now().timestamp()
+    rc = do_backup(led, cfg["target"], cfg["media"], cfg["password"],
+                   cfg["encrypted_media"], for_auto=True)
+    if rc != 0:
+        print(u"[自动备份失败] 退出码 %d" % rc)
+        return rc
+    zips = []
+    try:
+        for fn in os.listdir(cfg["target"]):
+            if fn.endswith(".zip"):
+                p = os.path.join(cfg["target"], fn)
+                if os.path.getmtime(p) >= t0 - 1:
+                    zips.append((os.path.getmtime(p), p))
+    except Exception:
+        pass
+    zpath = max(zips)[1] if zips else u""
+    state = {
+        "schema": "edu-auto-backup-state/v1",
+        "last_run": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "ok": True, "zip": zpath, "target": cfg["target"], "media": cfg["media"],
+        "encrypted": bool(cfg["password"]) or bool(cfg["encrypted_media"]),
+        "fallback_target": cfg["fallback"], "script_version": VERSION,
+    }
+    w(os.path.join(led, u"_备份", AUTO_STATE), json.dumps(state, ensure_ascii=False, indent=2))
+    print(u"自动备份完成：%s｜加密=%s｜灾难恢复目标=%s" % (
+        zpath or cfg["target"], u"是" if state["encrypted"] else u"否",
+        u"是" if cfg["media"] in DISASTER_MEDIA else u"否"))
+    return 0
+
+
+def _cmd_for(led):
+    py = "python" if os.name == "nt" else "python3"
+    script = os.path.join(HERE, u"备份.py").replace("\\", "/")
+    return u'%s "%s" --auto --ledger "%s"' % (py, script, os.path.abspath(led).replace("\\", "/"))
+
+
+def weekly_query(led):
+    cmd = _cmd_for(led)
+    ledp = os.path.abspath(led).replace("\\", "/")
+    return (u"本次请求是由「%s」定时任务到时触发的。请在当前调度机执行每周学情自动备份："
+            u"先确认台账目录「%s」存在；不存在就只回「本机没有学情台账，不执行自动备份」并结束，"
+            u"不要创建或猜测别的路径。台账存在时运行命令：%s 。"
+            u"脚本会读取备份配置、生成带 manifest 的备份并回读校验；配置了密码文件时用 AES-256 加密。"
+            u"脚本退出码为 0 才算成功；成功后回一行「自动备份完成：〈备份文件〉｜〈条目数〉个文件｜〈加密状态〉」，"
+            u"末行写「共享层：无写入（每周自动备份）」。若脚本报错（密码文件缺失、依赖缺失、目录不可写、校验失败等），"
+            u"把完整报错原文回报，不要自行重试或绕过脚本。"
+            % (WEEKLY_TITLE, ledp, cmd))
+
+
+def do_weekly_plan(led, runtime="2"):
+    if not led or not os.path.isdir(led):
+        print(u"台账目录不存在：%s" % (led or u"（未指定）"))
+        return 3
+    try:
+        rt = int(runtime)
+        if rt not in (1, 2):
+            raise ValueError
+    except Exception:
+        print(u"--runtime 只认 1（云端）或 2（本地）")
+        return 3
+    led_abs = os.path.abspath(led)
+    query = weekly_query(led_abs)
+    d = {
+        "schema": WEEKLY_SCHEMA,
+        "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "title": WEEKLY_TITLE,
+        "schedule_type": "cron",
+        "schedule": WEEKLY_CRON,
+        "timezone": "Asia/Shanghai",
+        "schedule_spoken": WEEKLY_SPOKEN,
+        "enable": True,
+        "runtime_type": rt,
+        "runtime_note": u"2=本地（默认，必须看到本机台账）；1=云端（仅台账确在云主机持久化目录时用，建后必须真触发验证）",
+        "ledger": led_abs,
+        "skill_root": ROOT,
+        "command": _cmd_for(led_abs),
+        "query": query,
+        "must_contain": list(WEEKLY_CUES),
+        "verified": False,
+        "verified_at": u"",
+        "cron_job_id": None,
+    }
+    w(os.path.join(led_abs, WEEKLY_PLAN_JSON), json.dumps(d, ensure_ascii=False, indent=2))
+    md = u"\n".join([
+        u"# 每周自动备份任务口令（系统规则窗）", u"",
+        u"> 第 64 条：安装/升级即建，不等家长发「设定推送时间」。脚本不直接调定时工具；建、回读由系统规则窗完成。",
+        u"", u"1. 在系统规则窗用 create_cron_job 建任务，参数照下面 JSON 的 title / query / schedule / schedule_type / enable / runtime_type。",
+        u"2. 建完用 get_cron_job 回读，把返回对象原样存为 `%s`（放在台账目录）。" % WEEKLY_READBACK,
+        u"3. 运行 `python scripts\\备份.py --weekly-verify \"<台账>\\%s\" --ledger \"%s\"`，退出码 0 才算完成。" % (WEEKLY_READBACK, led_abs),
+        u"", u"```json", json.dumps(d, ensure_ascii=False, indent=2), u"```", u"",
+    ])
+    w(os.path.join(led_abs, WEEKLY_PLAN_MD), md)
+    print(u"每周自动备份任务计划已生成：%s" % os.path.join(led_abs, WEEKLY_PLAN_JSON))
+    print(u"  标题：%s" % WEEKLY_TITLE)
+    print(u"  时点：%s（cron %s，Asia/Shanghai）" % (WEEKLY_SPOKEN, WEEKLY_CRON))
+    print(u"  运行环境：%s" % (u"2 本地" if rt == 2 else u"1 云端"))
+    print(u"  下一步：照《%s》用 create_cron_job 建任务，get_cron_job 回读存 %s，再跑 --weekly-verify"
+          % (WEEKLY_PLAN_MD, WEEKLY_READBACK))
+    return 0
+
+
+def _pick_job(obj):
+    if isinstance(obj, list):
+        for it in obj:
+            r = _pick_job(it)
+            if r:
+                return r
+    if isinstance(obj, dict):
+        if "title" in obj or "query" in obj:
+            return obj
+        for k in ("data", "job", "result", "task", "cron_job"):
+            if k in obj:
+                r = _pick_job(obj[k])
+                if r:
+                    return r
+    return {}
+
+
+def do_weekly_verify(led, rb_path):
+    if not led or not os.path.isdir(led):
+        print(u"台账目录不存在：%s" % (led or u"（未指定）"))
+        return 3
+    plan_p = os.path.join(led, WEEKLY_PLAN_JSON)
+    plan, err = load_json_file(plan_p)
+    if err or not plan:
+        print(u"读不到任务计划：%s；先跑 --weekly-plan" % plan_p)
+        return 4
+    if not rb_path or not os.path.exists(rb_path):
+        print(u"回读文件读不到：%s" % (rb_path or u"（未给 --weekly-verify）"))
+        return 4
+    raw, err = load_json_file(rb_path)
+    if err:
+        print(u"回读文件不是合法 JSON：%s" % err)
+        return 2
+    job = _pick_job(raw)
+    if not job:
+        print(u"回读文件里找不到任务对象（需要 title、schedule、query）")
+        return 2
+    probs = []
+    if (job.get("title") or u"").strip() != WEEKLY_TITLE:
+        probs.append(u"标题不符：期望 %s，实际 %s" % (WEEKLY_TITLE, job.get("title") or u"（空）"))
+    if (job.get("schedule") or u"").strip() != WEEKLY_CRON:
+        probs.append(u"cron 不符：期望 %s，实际 %s" % (WEEKLY_CRON, job.get("schedule") or u"（空）"))
+    q = job.get("query") or job.get("raw_query") or u""
+    if not q:
+        probs.append(u"回读里没有 query 原文，不能判过")
+    else:
+        for cue in WEEKLY_CUES:
+            if cue not in q:
+                probs.append(u"query 缺特征句：%s" % cue)
+        if os.path.abspath(led).replace("\\", "/") not in q.replace("\\", "/"):
+            probs.append(u"query 里没有本机台账路径：%s" % os.path.abspath(led))
+    if job.get("enable") is False:
+        probs.append(u"任务未启用（enable=false）")
+    if probs:
+        print(u"[每周自动备份任务核验未过]")
+        for x in probs:
+            print(u"  ✗ " + x)
+        return 2
+    jid = job.get("cron_job_id") or job.get("job_id") or job.get("id") or u"（读回未给）"
+    plan["verified"] = True
+    plan["verified_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    plan["cron_job_id"] = jid
+    w(plan_p, json.dumps(plan, ensure_ascii=False, indent=2))
+    sp = os.path.join(led, u"_定时任务戳.md")
+    head = (u"# 定时任务戳（本机定时的新旧记录，由系统规则窗写）\n\n"
+            u"| 条 | 任务标题 | 时点（念法） | cron 原文（只给机器看，不念） | cron_job_id | query 前 20 字 | 含特征句 | 版本 | 日期 |\n"
+            u"|---|---|---|---|---|---|---|---|---|\n")
+    ver = u"R2.9.28"
+    try:
+        vp = os.path.join(HERE, u"版本.py")
+        if os.path.exists(vp):
+            m = re.search(r'(?m)^SKILL_VERSION\s*=\s*["\']([^"\']+)["\']',
+                          io.open(vp, encoding="utf-8").read())
+            if m:
+                ver = m.group(1)
+    except Exception:
+        pass
+    row = (u"| W | %s | %s | `%s` | %s | %s | 全 %d 句 | %s | %s |"
+           % (WEEKLY_TITLE, WEEKLY_SPOKEN, WEEKLY_CRON, jid, q[:20].replace("|", "｜"),
+              len(WEEKLY_CUES), ver, datetime.date.today().strftime("%Y-%m-%d")))
+    old = u""
+    if os.path.exists(sp):
+        try:
+            old = io.open(sp, "r", encoding="utf-8-sig").read()
+        except Exception:
+            old = u""
+    lines = [ln for ln in old.split("\n") if not ln.strip().startswith(u"| W |")]
+    body = u"\n".join(lines).rstrip() + u"\n"
+    if not body.strip():
+        body = head
+    elif u"| 条 |" not in body:
+        body = head + body
+    body = body.rstrip() + u"\n" + row + u"\n"
+    w(sp, body)
+    print(u"每周自动备份任务核验通过：%s（cron_job_id=%s）" % (WEEKLY_TITLE, jid))
+    print(u"已回写：%s 与 %s" % (WEEKLY_PLAN_JSON, u"_定时任务戳.md"))
+    return 0
+
+
 def do_rules():
     print(u"=== 备份 %s · 规则清单 ===" % VERSION)
     for t in [
@@ -403,6 +691,10 @@ def do_rules():
         u"R06 旧无 manifest 包可读但会提示重备；每季度一次演练，超 90 天 --status 提醒。",
         u"R07 不删源文件：备份、演练对源目录只读；备份不通过会删掉自己刚建的坏包。",
         u"R08 中文文件名原样保留，zip 存 UTF-8 名、解压不乱码。",
+        u"R09 每周自动备份（第 64 条）：安装/升级即建，每周日 22:30（cron 30 22 * * 0，Asia/Shanghai），标题「大脸猫学习工具（每周自动备份）」，默认 runtime_type=2（本地，必须看到本机台账）。",
+        u"R10 自动备份目标优先级：学情台账/_备份配置.json → _家长向导答案.json 的 backup_target → 台账同级「<台账目录>-每周备份」（internal 同盘，只防误删，不算灾难恢复）。enabled=false 则跳过。",
+        u"R11 密码只放 _备份配置.json 指向的 password_file，绝不写进定时任务 query；密码文件缺失或为空直接报错，不静默降级成不加密。",
+        u"R12 定时任务 query 由 --weekly-plan 生成（含触发特征句、--auto、台账路径存在性检查、失败原文回传）；建后必须 get_cron_job 回读存 _每周自动备份回读.json，再 --weekly-verify 退出 0 才算完成。",
     ]:
         print(u"  " + t)
     return 0
@@ -493,10 +785,74 @@ def do_selftest():
             print(u"  [6] AES 路径：本机无 pyzipper，缺库报错逻辑已在 open_zip_for_write 内置，PASS")
             ok6 = True
         bad += 0 if ok6 else 1
+
+        # [7] 自动备份：无配置时落到台账同级默认目录，同盘 internal 返回 0 并写状态
+        w_led = os.path.join(tmp, u"每周台账")
+        os.makedirs(w_led)
+        w(os.path.join(w_led, u"S卷-学期", u"错题库-S.csv"),
+          u"科目,具体出处\n数学,自动备份题\n")
+        rc7 = do_auto(w_led)
+        st_p = os.path.join(w_led, u"_备份", AUTO_STATE)
+        ok7 = (rc7 == 0 and os.path.exists(st_p)
+               and os.path.isdir(w_led + u"-每周备份"))
+        print(u"  [7] 自动备份自动选默认目录并写状态：%s rc=%d" % (u"PASS" if ok7 else u"FAIL", rc7))
+        bad += 0 if ok7 else 1
+
+        # [8] --weekly-plan + --weekly-verify 回读通过，写计划 verified 与 _定时任务戳.md
+        rc8a = do_weekly_plan(w_led, "2")
+        plan_d, _pe = load_json_file(os.path.join(w_led, WEEKLY_PLAN_JSON))
+        if plan_d:
+            job_d = dict(plan_d)
+            job_d["cron_job_id"] = "w-test-001"
+            for k in ("schema", "created_at", "schedule_spoken", "runtime_note",
+                      "ledger", "skill_root", "command", "must_contain",
+                      "verified", "verified_at"):
+                job_d.pop(k, None)
+            rb_p = os.path.join(w_led, WEEKLY_READBACK)
+            w(rb_p, json.dumps({"cron_job_id": "w-test-001", "job": job_d},
+                               ensure_ascii=False))
+            rc8b = do_weekly_verify(w_led, rb_p)
+        else:
+            rc8b = 4
+        plan2, _pe = load_json_file(os.path.join(w_led, WEEKLY_PLAN_JSON))
+        sp_p = os.path.join(w_led, u"_定时任务戳.md")
+        sp_txt = io.open(sp_p, encoding="utf-8").read() if os.path.exists(sp_p) else u""
+        ok8 = (rc8a == 0 and rc8b == 0 and plan2.get("verified") is True
+               and plan2.get("cron_job_id") == "w-test-001" and u"| W |" in sp_txt)
+        print(u"  [8] 每周任务计划+回读核验写戳：%s rc=%d/%d" % (u"PASS" if ok8 else u"FAIL", rc8a, rc8b))
+        bad += 0 if ok8 else 1
+
+        # [9] 回读 query 被改坏 / 缺特征句必须不过
+        if plan_d:
+            bad_job = dict(job_d)
+            bad_job["query"] = u"每周备份一下"
+            rb_bad = os.path.join(w_led, u"_坏回读.json")
+            w(rb_bad, json.dumps(bad_job, ensure_ascii=False))
+            rc9 = do_weekly_verify(w_led, rb_bad)
+        else:
+            rc9 = 0
+        ok9 = rc9 == 2
+        print(u"  [9] 回读缺特征句被拒：%s rc=%d" % (u"PASS" if ok9 else u"FAIL", rc9))
+        bad += 0 if ok9 else 1
+
+        # [10] 密码文件缺失：--auto 必须报错不降级；enabled=false 跳过
+        w_led2 = os.path.join(tmp, u"每周台账2")
+        os.makedirs(w_led2)
+        w(os.path.join(w_led2, u"_备份配置.json"), json.dumps({
+            "enabled": True, "target": os.path.join(tmp, u"每周目标2"),
+            "media": "internal", "password_file": os.path.join(tmp, u"没有密码.txt")},
+            ensure_ascii=False))
+        rc10a = do_auto(w_led2)
+        w(os.path.join(w_led2, u"_备份配置.json"), json.dumps(
+            {"enabled": False}, ensure_ascii=False))
+        rc10b = do_auto(w_led2)
+        ok10 = rc10a == 3 and rc10b == 0
+        print(u"  [10] 缺密码文件报错/关闭时跳过：%s rc=%d/%d" % (u"PASS" if ok10 else u"FAIL", rc10a, rc10b))
+        bad += 0 if ok10 else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(u"-" * 48)
-    print(u"结论：%s" % (u"全部通过（6/6）" if bad == 0 else u"有 %d 项不通过" % bad))
+    print(u"结论：%s" % (u"全部通过（10/10）" if bad == 0 else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 
@@ -515,8 +871,16 @@ def main():
         return do_drill(led, arg("--from", u"") or u"", password)
     if flag("--status"):
         return do_status(led)
+    if flag("--auto"):
+        return do_auto(led)
+    if flag("--weekly-plan"):
+        return do_weekly_plan(led, arg("--runtime", "2"))
+    if flag("--weekly-verify"):
+        return do_weekly_verify(led, arg("--weekly-verify", u"") or u"")
     print(u"用法：--backup --to 〈位置〉 --ledger 〈台账〉 [--media ...] [--password ...]｜"
-          u"--drill --from 〈zip〉｜--status｜rules｜selftest")
+          u"--drill --from 〈zip〉｜--status｜--auto --ledger 〈台账〉｜"
+          u"--weekly-plan --ledger 〈台账〉 [--runtime 2]｜"
+          u"--weekly-verify 〈回读.json〉 --ledger 〈台账〉｜--rules｜--selftest")
     return 3
 
 

@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装编排（installer / orchestrator）
-VERSION: R7（R2.9.20，2026-12-17；第 7 条加固：Linux 子步骤统一透传 --inst，主流程与 --check-deploy 同一守卫）；
+VERSION: R8（R2.9.28，2026-12-21；第 64 条：新增 S7 每周学情自动备份任务计划与回读门）；
+R7（R2.9.20，2026-12-17；第 7 条加固：Linux 子步骤统一透传 --inst，主流程与 --check-deploy 同一守卫）；
 R6（R2.9.2，2026-12-15；外部评审 P1-4：Linux 独立部署、显式参数、--check-deploy）
-用途：把「装一个能用的家教系统」变成一条命令、一条流水线。六步固定顺序：
+用途：把「装一个能用的家教系统」变成一条命令、一条流水线。七步固定顺序：
   S1 环境检测 → S2 监护人授权门 → S3 一次建齐包外文件 → S4 数据目录与加密体检
-  → S5 装后自检 → S6 出 T1–T5 真机验收待办单
+  → S5 装后自检 → S6 出 T1–T5 真机验收待办单 → S7 每周自动备份任务计划与回读核验
 铁律（P0）：
   1. 任一步失败，**立刻终止并返回非 0**，绝不打印「安装完成」。
      尤其 S4 体检出现「阻断」：退出码 2，安装到此为止。
@@ -29,7 +30,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R7"
+VERSION = "R8"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -381,6 +382,42 @@ def s6_acceptance():
                        + (r.stdout or r.stderr or u"").strip()[:80])
     return True, u"已生成十项真机验收单（_真机验收单.md，绑定实例）"
 
+# ---------- S7 每周自动备份任务计划与回读门（第 64 条，R8）----------
+WEEKLY_PLAN_JSON = u"_每周自动备份任务.json"
+WEEKLY_PLAN_MD = u"_每周自动备份任务口令.md"
+WEEKLY_STAMP = u"_定时任务戳.md"
+
+
+def s7_weekly():
+    """生成每周自动备份任务计划；未回读核验通过前不算完成，安装停在本步等系统规则窗建 W。"""
+    if not LE_LEDGER:
+        return False, u"没有台账目录，无法生成每周自动备份任务计划"
+    led = os.path.abspath(LE_LEDGER)
+    bp = os.path.join(HERE, u"备份.py")
+    if not os.path.exists(bp):
+        return False, u"缺 scripts/备份.py：S7 无法生成每周自动备份任务计划"
+    plan_p = os.path.join(led, WEEKLY_PLAN_JSON)
+    if not os.path.exists(plan_p):
+        r = subprocess.run([sys.executable, bp, "--weekly-plan", "--ledger", led],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        for ln in (r.stdout or u"").strip().splitlines()[-4:]:
+            say(u"    │ " + ln)
+        if r.returncode != 0:
+            return False, u"每周自动备份任务计划生成失败：%s" % (r.stdout or r.stderr or u"").strip()[:100]
+    else:
+        say(u"    │ 任务计划已存在，保留不动（避免覆盖已回读的 verified 状态）")
+    try:
+        plan = json.loads(rd(plan_p))
+    except Exception as e:
+        return False, u"任务计划读不了：%s" % e
+    if plan.get("verified") is True:
+        return True, u"每周自动备份任务已建并回读核验（%s）" % (plan.get("cron_job_id") or u"ID 未记")
+    return False, (u"每周自动备份任务待建：请系统规则窗照《%s》用 create_cron_job 建 W，"
+                   u"get_cron_job 回读存 学情台账\\_每周自动备份回读.json，再跑 "
+                   u"python scripts\\备份.py --weekly-verify \"学情台账\\_每周自动备份回读.json\" --ledger \"%s\"；"
+                   u"核验通过后重跑安装编排完成 S7" % (WEEKLY_PLAN_MD, led))
+
+
 # ---------- 主流程 ----------
 STEP_ORDER = [
     ("S1", u"环境检测", s1_env),
@@ -389,6 +426,7 @@ STEP_ORDER = [
     ("S4", u"数据目录与加密体检（阻塞）", s4_check),
     ("S5", u"装后自检", s5_selfcheck),
     ("S6", u"T1–T5 验收待办单", s6_acceptance),
+    ("S7", u"每周自动备份任务计划与回读", s7_weekly),
 ]
 
 def explicit(name):
@@ -451,6 +489,8 @@ def do_rules():
         u"R11 实例身份卡随包外文件一次建齐：实例 ID 唯一且不许改，路径不符即阻断写入。",
         u"R12 技能目录默认按脚本位置推导（ROOT），不依赖 USERPROFILE；Linux 必须显式 --inst/--ledger，"
         u"禁止静默猜 Windows 路径，--check-deploy 出最小部署核对。",
+        u"R13 第 64 条每周学情自动备份是安装/升级的一部分（S7）：生成 _每周自动备份任务.json 与口令单；"
+        u"未回读核验通过（--weekly-verify 退出 0）前 S7 判未完成，安装不许打印装完。",
     ], 1):
         print(u"  " + t)
     return 0
@@ -517,6 +557,29 @@ def do_selftest():
                 os.environ.pop("EDU_FORCE_UNIX", None)
             else:
                 os.environ["EDU_FORCE_UNIX"] = old_fu
+        # [8][9] S7：未建未核验判未完成；回读核验通过后 S7 才通过
+        LE_LEDGER = tmp
+        ok8, d8 = s7_weekly()
+        plan_p = os.path.join(tmp, WEEKLY_PLAN_JSON)
+        plan_d = json.loads(rd(plan_p)) if os.path.exists(plan_p) else {}
+        ok8 = (not ok8) and bool(plan_d) and (plan_d.get("verified") is False)
+        print(u"  [8] S7 计划已生成但待建任务判未完成：%s" % (u"PASS" if ok8 else u"FAIL"))
+        bad += 0 if ok8 else 1
+        ok9 = False
+        if plan_d:
+            bk = importlib.import_module(u"备份")
+            job = dict(plan_d)
+            job["cron_job_id"] = "w-orch-test"
+            for k in ("schema", "created_at", "schedule_spoken", "runtime_note",
+                      "ledger", "skill_root", "command", "must_contain",
+                      "verified", "verified_at"):
+                job.pop(k, None)
+            rb = os.path.join(tmp, u"_每周自动备份回读.json")
+            w(rb, json.dumps({"cron_job_id": "w-orch-test", "job": job}, ensure_ascii=False))
+            if bk.do_weekly_verify(tmp, rb) == 0:
+                ok9, _d9 = s7_weekly()
+        print(u"  [9] S7 回读核验通过后放行：%s" % (u"PASS" if ok9 else u"FAIL"))
+        bad += 0 if ok9 else 1
     finally:
         LE_LEDGER = old
         shutil.rmtree(tmp, ignore_errors=True)
@@ -600,7 +663,16 @@ def main():
                              "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
         save_state(st)
         say((u"    ✓ " if ok else u"    ✗ ") + d)
-        return 0 if ok else 2
+        if not ok:
+            return 2
+        say(u"")
+        say(u"[S7] 每周自动备份任务计划与回读（第 64 条）")
+        ok7, d7 = s7_weekly()
+        st["steps"]["S7"] = {"status": "done" if ok7 else "failed", "detail": d7,
+                             "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        save_state(st)
+        say((u"    ✓ " if ok7 else u"    ✗ ") + d7)
+        return 0 if ok7 else 2
 
     for sid, name, fn in STEP_ORDER:
         prev = st["steps"].get(sid, {})
@@ -638,7 +710,7 @@ def main():
 
     say(u"")
     say(u"=" * 56)
-    say(u"文件层已就绪：环境、授权、包外文件、数据体检、自检都过了。")
+    say(u"文件层已就绪：环境、授权、包外文件、数据体检、自检、每周自动备份任务都过了。")
     say(u"但**还不算装完**：T1–T5 要真机由人做，只回「过」不算，要贴证据。")
     say(u"待办单：%s" % (os.path.join(os.path.abspath(LE_LEDGER), u"_验收待办-T1至T5.md")
                         if LE_LEDGER else u"（无台账）"))
