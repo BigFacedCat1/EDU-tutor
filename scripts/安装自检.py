@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R39（R2.9.26，2026-12-20；品牌更名大脸猫学习工具＋口令改大脸猫·XX，㉓改为查旧名残留）
+VERSION: R40（R2.9.30，2026-12-21；第 40 条：包外清单增 _复测排期表.md，㊷按 10 件实查）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R39"
+VERSION = "R40"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -899,7 +899,7 @@ add(u"㊶", u"安装编排与阻断（P0）", not _m41,
 # 要防的是「装的时候只建了一半，用着用着才发现少一张纸」。
 # 编排里必须有完整清单；有真台账时按清单实查，缺一件就点名。
 _PACK = [u"_共享层变更日志.md", u"_写入锁.md", u"_个人信息核对戳.md",
-         u"_数据授权与留痕.md", u"_跨窗转交单.md", u"家长规则补充.md",
+         u"_数据授权与留痕.md", u"_跨窗转交单.md", u"_复测排期表.md", u"家长规则补充.md",
          u"课时进度.md", u"错题库-S.csv", u"教材页码对照表.md"]
 _m42 = []
 if not os.path.exists(_orch):
@@ -924,7 +924,7 @@ if LED and os.path.isdir(LED):
         _m42.append(u"台账里还缺 %d 件：%s（跑 python scripts\\安装编排.py --init-ledger 一次补齐）"
                     % (len(_lost42), u"、".join(_lost42[:4])))
 add(u"㊷", u"包外文件一次建齐（P0）", not _m42,
-    (u"清单 9 件齐、真台账按清单实查通过" if (_have42 and not _m42) else
+    (u"清单 10 件齐、真台账按清单实查通过" if (_have42 and not _m42) else
      (u"清单齐（本机无台账，未实查）" if not _m42 else (u"缺：" + u"；".join(_m42[:3])))))
 
 # ---------- ㊸ 备份与数据到期（P1/P2，R2.8.0）----------

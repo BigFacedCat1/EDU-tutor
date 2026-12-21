@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装编排（installer / orchestrator）
-VERSION: R8（R2.9.28，2026-12-21；第 64 条：新增 S7 每周学情自动备份任务计划与回读门）；
+VERSION: R9（R2.9.30，2026-12-21；第 40 条：包外新增 _复测排期表.md 并随安装一次建齐）；
 R7（R2.9.20，2026-12-17；第 7 条加固：Linux 子步骤统一透传 --inst，主流程与 --check-deploy 同一守卫）；
 R6（R2.9.2，2026-12-15；外部评审 P1-4：Linux 独立部署、显式参数、--check-deploy）
 用途：把「装一个能用的家教系统」变成一条命令、一条流水线。七步固定顺序：
@@ -30,7 +30,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R8"
+VERSION = "R9"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -74,6 +74,7 @@ PACK_FILES = [
     (u"_个人信息核对戳.md", u"_个人信息核对戳.md", None),
     (u"_数据授权与留痕.md", u"_数据授权与留痕.md", None),
     (u"_跨窗转交单.md", u"_跨窗转交单.md", None),
+    (u"_复测排期表.md", u"_复测排期表.md", None),
     (u"家长规则补充.md", u"家长规则补充.md", None),
     (u"课时进度.md", u"课时进度.md", None),
     (u"星期课表.md", u"星期课表.md", None),
@@ -85,7 +86,7 @@ PACK_FILES = [
 
 PACK_NAMES = [_p.replace(u"\\", u"/").split(u"/")[-1] for _p, _t, _c in PACK_FILES]
 
-# 身份卡是第 12 件包外文件，但生成方式特殊：由 实例校验.py 生成唯一实例 ID 与路径绑定，
+# 身份卡是第 13 件包外文件，但生成方式特殊：由 实例校验.py 生成唯一实例 ID 与路径绑定，
 # 不是复制模板，所以不放进 PACK_FILES，单独在 s3_pack 里调。
 CARD_FILE = u"_实例身份卡.json"
 
