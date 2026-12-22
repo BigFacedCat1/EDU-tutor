@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R41（R2.9.31，2026-12-22；六维统计自测计数改判通过，不再写死旧的 8/8）
+VERSION: R43（R2.9.34，2026-12-22；五科 V2.1 学科方法外挂包与 95 条方法入库校验）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R42"
+VERSION = "R43"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1356,49 +1356,82 @@ add(u"㊿·f", u"R2.9.22 主要缺点六条（环境检测全组件/六维落盘
     u"环境检测 26 组件齐、六维 10 列固定落盘 10/10、写入侧槽位复核退5、向导单步引导" if not _m55
     else u"；".join(_m55[:3]))
 
-# ---------- ㊿·g R2.9.23 学科方法外挂包（math-models 试点，第 63 条） ----------
+# ---------- ㊿·g R2.9.23 学科方法外挂包（R2.9.34 扩为五科 V2.1，第 63 条） ----------
 _m56 = []
-_pk56 = os.path.join(ROOT, "packs", "math-models")
-if os.path.isdir(_pk56):
-    for _rel in ("PACK.md", "pack.json",
-                 os.path.join("assets", u"模型卡库模板.csv"),
-                 os.path.join("assets", u"基线测评批次模板.csv"),
-                 os.path.join("assets", u"作答明细模板.csv"),
-                 os.path.join("assets", u"模型掌握度快照模板.csv"),
-                 os.path.join("assets", u"方法选择决策表.json"),
-                 os.path.join("assets", u"七上数学-前两章-候选模型清单-15.csv"),
-                 os.path.join("references", u"数学-模型法-log.md"),
-                 os.path.join("scripts", u"模型库.py"),
-                 os.path.join("scripts", u"基线诊断.py")):
+_PACK56 = [(u"math-models", u"数学"), (u"chinese-methods", u"语文"),
+           (u"english-methods", u"英语"), (u"physics-methods", u"物理"),
+           (u"chemistry-methods", u"化学")]
+for _pid56, _sub56 in _PACK56:
+    _pk56 = os.path.join(ROOT, "packs", _pid56)
+    if not os.path.isdir(_pk56):
+        _m56.append(u"缺 packs/%s 外挂包目录" % _pid56)
+        continue
+    _log56 = os.path.join("references", u"数学-模型法-log.md") if _pid56 == u"math-models" else os.path.join("references", u"%s-科学提分-log.md" % _sub56)
+    _need56 = ["PACK.md", "pack.json",
+               os.path.join("assets", u"内容包数据.json"),
+               os.path.join("assets", u"方法原始表.csv"),
+               os.path.join("assets", u"验证台账.csv"),
+               os.path.join("assets", u"教辅自媒体方法溯源与采纳表.csv"),
+               os.path.join("assets", u"学科方法选择规则.json"),
+               os.path.join("assets", u"方法掌握度模板.csv"),
+               os.path.join("references", u"%s科学提分内容包.md" % _sub56),
+               os.path.join("scripts", u"方法库.py"),
+               _log56]
+    if _pid56 == u"math-models":
+        _need56 += [os.path.join("assets", u"模型卡库模板.csv"),
+                    os.path.join("assets", u"基线测评批次模板.csv"),
+                    os.path.join("assets", u"作答明细模板.csv"),
+                    os.path.join("assets", u"模型掌握度快照模板.csv"),
+                    os.path.join("assets", u"方法选择决策表.json"),
+                    os.path.join("assets", u"七上数学-前两章-候选模型清单-15.csv"),
+                    os.path.join("scripts", u"模型库.py"),
+                    os.path.join("scripts", u"基线诊断.py")]
+    for _rel in _need56:
         if not os.path.exists(os.path.join(_pk56, _rel)):
-            _m56.append(u"外挂包缺文件：%s" % _rel)
-    for _sc, _kw in ((u"模型库.py", u"全部通过（6/6）"), (u"基线诊断.py", u"全部通过（5/5）")):
-        _sp56 = os.path.join(_pk56, "scripts", _sc)
-        if os.path.exists(_sp56):
-            _r56 = subprocess.run([sys.executable, _sp56, "--selftest"], capture_output=True,
+            _m56.append(u"%s 外挂包缺文件：%s" % (_pid56, _rel))
+    _sp56 = os.path.join(_pk56, "scripts", u"方法库.py")
+    if os.path.exists(_sp56):
+        for _arg56, _kw56 in (([_sp56, "--selftest"], u"全部通过（6/6）"),
+                              ([_sp56, "--rules"], u"R01"),
+                              ([_sp56, "--check"], u"校验通过")):
+            _r56 = subprocess.run([sys.executable] + _arg56, capture_output=True,
                                   text=True, encoding="utf-8", errors="replace", timeout=300)
-            if _r56.returncode != 0 or _kw not in (_r56.stdout or u""):
-                _m56.append(u"%s 回归未过（退码 %d，需含 %s）" % (_sc, _r56.returncode, _kw))
-            _r56r = subprocess.run([sys.executable, _sp56, "--rules"], capture_output=True,
+            if _r56.returncode != 0 or _kw56 not in (_r56.stdout or u""):
+                _m56.append(u"%s 方法库 %s 未过（退码 %d）" % (_pid56, _arg56[-1], _r56.returncode))
+    _pj56 = os.path.join(_pk56, "pack.json")
+    if os.path.exists(_pj56):
+        try:
+            _jd56 = json.load(open(_pj56, encoding="utf-8"))
+            if int(_jd56.get("methods_count", 0)) != 19:
+                _m56.append(u"%s methods_count 不是 19" % _pid56)
+        except Exception as _e56:
+            _m56.append(u"%s pack.json 读取失败：%s" % (_pid56, _e56))
+    if _pid56 == u"math-models":
+        for _sc, _kw in ((u"模型库.py", u"全部通过（6/6）"), (u"基线诊断.py", u"全部通过（5/5）")):
+            _sp56 = os.path.join(_pk56, "scripts", _sc)
+            if os.path.exists(_sp56):
+                _r56 = subprocess.run([sys.executable, _sp56, "--selftest"], capture_output=True,
+                                      text=True, encoding="utf-8", errors="replace", timeout=300)
+                if _r56.returncode != 0 or _kw not in (_r56.stdout or u""):
+                    _m56.append(u"%s 回归未过（退码 %d，需含 %s）" % (_sc, _r56.returncode, _kw))
+                _r56r = subprocess.run([sys.executable, _sp56, "--rules"], capture_output=True,
+                                       text=True, encoding="utf-8", errors="replace", timeout=120)
+                if _r56r.returncode != 0:
+                    _m56.append(u"%s --rules 不可用" % _sc)
+        _ck56 = os.path.join(_pk56, "scripts", u"模型库.py")
+        _cand56 = os.path.join(_pk56, "assets", u"七上数学-前两章-候选模型清单-15.csv")
+        if os.path.exists(_ck56) and os.path.exists(_cand56):
+            _r56c = subprocess.run([sys.executable, _ck56, "--check", _cand56], capture_output=True,
                                    text=True, encoding="utf-8", errors="replace", timeout=120)
-            if _r56r.returncode != 0:
-                _m56.append(u"%s --rules 不可用" % _sc)
-    _ck56 = os.path.join(_pk56, "scripts", u"模型库.py")
-    _cand56 = os.path.join(_pk56, "assets", u"七上数学-前两章-候选模型清单-15.csv")
-    if os.path.exists(_ck56) and os.path.exists(_cand56):
-        _r56c = subprocess.run([sys.executable, _ck56, "--check", _cand56], capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=120)
-        if _r56c.returncode != 0:
-            _m56.append(u"候选 15 张模型卡校验未过（退码 %d）" % _r56c.returncode)
-else:
-    _m56.append(u"缺 packs/math-models 外挂包目录")
+            if _r56c.returncode != 0:
+                _m56.append(u"候选 15 张模型卡校验未过（退码 %d）" % _r56c.returncode)
 _sk56 = rd(SK)
-if u"63. **学科方法外挂包" not in _sk56 or u"packs/math-models/PACK.md" not in _sk56:
-    _m56.append(u"SKILL 缺第 63 条或外挂包路由")
+if u"63. **学科方法外挂包" not in _sk56 or not all((u"packs/%s/PACK.md" % _pid) in _sk56 for _pid, _ in _PACK56):
+    _m56.append(u"SKILL 缺第 63 条或五科外挂包路由")
 if not os.path.exists(os.path.join(ROOT, "assets", u"学科外挂包-规则筛选清单.md")):
     _m56.append(u"缺 assets/学科外挂包-规则筛选清单.md")
-add(u"㊿·g", u"R2.9.23 学科方法外挂包（math-models 试点，第63条）", not _m56,
-    u"外挂包 11 件齐、模型库 6/6、基线诊断 5/5、候选 15 张过校验、SKILL 第63条与路由在" if not _m56
+add(u"㊿·g", u"R2.9.34 五科 V2.1 学科方法外挂包（第63条）", not _m56,
+    u"五科外挂包各 11 件齐、方法库 6/6×5、数学模型库 6/6 与基线诊断 5/5、95 条方法过校验、SKILL 第63条与五科路由在" if not _m56
     else u"；".join(_m56[:3]))
 
 # ---------- ㊿·h R2.9.24 升级默认不写学情台账（--fill-progress 显式开关） ----------

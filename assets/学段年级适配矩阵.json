@@ -197,30 +197,30 @@
     }
   },
   "subject_packs_status": {
-    "数学": {
-      "status": "试点",
-      "path": "packs/math-models",
-      "scope": "七上数学前两章模型法；未覆盖全学段"
-    },
     "语文": {
-      "status": "待建",
-      "path": "",
-      "scope": ""
+      "status": "已建 P1.0",
+      "path": "packs/chinese-methods",
+      "scope": "V2.1 19 条学习法/做题法；2029 届山西中考（大同）口径"
     },
     "英语": {
-      "status": "待建",
-      "path": "",
-      "scope": ""
+      "status": "已建 P1.0",
+      "path": "packs/english-methods",
+      "scope": "V2.1 19 条学习法/做题法；2029 届山西中考（大同）口径"
     },
     "物理": {
-      "status": "待建",
-      "path": "",
-      "scope": ""
+      "status": "已建 P1.0",
+      "path": "packs/physics-methods",
+      "scope": "V2.1 19 条学习法/做题法；初二起物理，跨学段须复核"
     },
     "化学": {
-      "status": "待建",
-      "path": "",
-      "scope": ""
+      "status": "已建 P1.0",
+      "path": "packs/chemistry-methods",
+      "scope": "V2.1 19 条学习法/做题法；初三起化学，跨学段须复核"
+    },
+    "数学": {
+      "status": "已建 P2.0",
+      "path": "packs/math-models",
+      "scope": "原模型法 P1.0＋V2.1 19 条方法＋16 个模型清单；跨学段须复核"
     },
     "其他": {
       "status": "沿用核心规则",

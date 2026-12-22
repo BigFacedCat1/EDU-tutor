@@ -1,0 +1,29 @@
+{
+  "schema": "edu-tutor-pack/v1",
+  "pack_id": "physics-methods",
+  "name": "物理 · 科学提分学习法与解题法（外挂包）",
+  "version": "P1.0",
+  "pack_script_version": "R1",
+  "min_kernel": "R2.9.34",
+  "subjects": [
+    "物理"
+  ],
+  "source_package": "各学科科学提分法 V2.1（2026-12-22）· 03_物理内容包",
+  "methods_count": 19,
+  "entry": "PACK.md",
+  "scripts": [
+    "scripts/方法库.py"
+  ],
+  "assets": [
+    "assets/内容包数据.json",
+    "assets/方法原始表.csv",
+    "assets/验证台账.csv",
+    "assets/教辅自媒体方法溯源与采纳表.csv",
+    "assets/学科方法选择规则.json",
+    "assets/方法掌握度模板.csv"
+  ],
+  "data_dirs": [
+    "学情台账/学科方法/物理"
+  ],
+  "notes": "可选外挂包：内核不装学科知识；未装/未启用时内核照常运行。数据源为各学科科学提分法 V2.1 独立内容包。"
+}

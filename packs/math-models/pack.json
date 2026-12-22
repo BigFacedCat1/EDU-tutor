@@ -1,14 +1,41 @@
 {
   "schema": "edu-tutor-pack/v1",
   "pack_id": "math-models",
-  "name": "数学 · 模型学习法与模型解题法（外挂包）",
-  "version": "P1.0",
+  "name": "数学 · 模型学习法与科学提分方法（外挂包）",
+  "version": "P2.0",
   "pack_script_version": "R1",
   "min_kernel": "R2.9.23",
-  "subjects": ["数学"],
+  "subjects": [
+    "数学"
+  ],
+  "source_package": "各学科科学提分法 V2.1（2026-12-22）· 05_数学内容包",
+  "methods_count": 19,
   "entry": "PACK.md",
-  "scripts": ["scripts/模型库.py", "scripts/基线诊断.py"],
-  "assets": ["assets/模型卡库模板.csv", "assets/基线测评批次模板.csv", "assets/作答明细模板.csv", "assets/模型掌握度快照模板.csv", "assets/模型卡-MD模板.md", "assets/方法选择决策表.json", "assets/七上数学-前两章-候选模型清单-15.csv"],
-  "data_dirs": ["学情台账/模型库", "学情台账/基线测评"],
-  "notes": "可选外挂包：内核不装学科知识；未装/未启用时内核照常运行。"
+  "scripts": [
+    "scripts/模型库.py",
+    "scripts/基线诊断.py",
+    "scripts/方法库.py"
+  ],
+  "assets": [
+    "assets/模型卡库模板.csv",
+    "assets/基线测评批次模板.csv",
+    "assets/作答明细模板.csv",
+    "assets/模型掌握度快照模板.csv",
+    "assets/模型卡-MD模板.md",
+    "assets/方法选择决策表.json",
+    "assets/学科方法选择规则.json",
+    "assets/七上数学-前两章-候选模型清单-15.csv",
+    "assets/内容包数据.json",
+    "assets/方法原始表.csv",
+    "assets/验证台账.csv",
+    "assets/教辅自媒体方法溯源与采纳表.csv",
+    "assets/方法掌握度模板.csv"
+  ],
+  "data_dirs": [
+    "学情台账/模型库",
+    "学情台账/基线测评",
+    "学情台账/学科方法/数学"
+  ],
+  "notes": "可选外挂包：内核不装学科知识；未装/未启用时内核照常运行。数据源为各学科科学提分法 V2.1 独立内容包。",
+  "model_catalog_count": 16
 }
