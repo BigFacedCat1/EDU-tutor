@@ -41,7 +41,7 @@ ROOT = os.path.dirname(HERE)
 DOC = os.path.join(ROOT, u"安装与升级指令.md")
 
 LIGHT_ITEMS = ["SKILL.md", "references", "assets"]
-FULL_EXTRA_ITEMS = ["scripts", "archive", "packs", "README.md", "\u5b89\u88c5\u4e0e\u5347\u7ea7\u6307\u4ee4.md", "LICENSE", "\u4e00\u952e\u5347\u7ea7.bat", "\u4e00\u952e\u5347\u7ea7.sh"]
+FULL_EXTRA_ITEMS = ["scripts", "archive", "packs", "README.md", "\u5b89\u88c5\u4e0e\u5347\u7ea7\u6307\u4ee4.md", "LICENSE", "\u4e00\u952e\u5347\u7ea7.bat", "\u4e00\u952e\u5347\u7ea7.sh", "\u4e00\u952e\u5b89\u88c5.bat", "\u4e00\u952e\u5b89\u88c5.sh"]
 SKIP_DIRS = {"__pycache__", ".git", "_自检", "学情台账"}
 SKIP_EXTS = {".pyc", ".pyo"}
 

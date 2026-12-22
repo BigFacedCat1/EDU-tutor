@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 一页式总报告（把各环节机器态收成一页，家长只看要做什么）
-VERSION: R2（R2.9.19，2026-12-17）
+VERSION: R4（R2.9.31，2026-12-22；区分「初始骨架就绪」与「长期运行状态」，不再把装好说成系统可长期使用）
 
 它解决什么：
   R2.9.15 飞书建表、R2.9.16 教材识别、R2.9.17 自动验收各自落一份回执，加上真机验收、
@@ -27,7 +27,7 @@ R2（R2.9.19）加固：
   python scripts\\总报告.py --rules
   python scripts\\总报告.py --selftest
 """
-import io, os, sys, json, datetime
+import io, os, sys, json, datetime, glob
 
 try:
     import 备份 as _backup_mod
@@ -44,7 +44,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R3"
+VERSION = "R4"
 REPORT_MD = u"_总报告.md"
 REPORT_JSON = u"_总报告.json"
 CARD_NAME = u"_实例身份卡.json"
@@ -89,6 +89,8 @@ RULES = [
     ("G07", "逐项核对实例 ID：三份回执、真机验收档、最新备份 manifest 的 instance_id 必须等于本机身份卡实例 ID；缺标识或属于别的实例一律判未通过并注明「非本实例，已拒绝计入」，拒绝跨实例拼单"),
     ("G08", "五表完成≠系统完成：新增「系统激活」环节，五张表已绑＋四条主定时已登记＋真机验收 PASS 三者全真才通过，未通过须点名还差哪样"),
     ("G09", "备份按真实性分级：同盘只显示「防误删备份」，不写成灾难恢复；须异盘＋removable/offsite＋加密＋该包演练可恢复才算备份环节通过"),
+    ("G10", "总状态 ready 改为 skeleton_ready（初始骨架就绪），绝不等于生产可用或长期运行验收"),
+    ("G11", "另列「长期运行状态」四项：六维长期统计、最近自动备份运行（含加密/介质/灾难恢复目标）、数据到期扫描、恢复演练；没记录照实写未见"),
 ]
 
 
@@ -268,7 +270,7 @@ def collect_states():
 def overall(states):
     statuses = [states[k][0] for k, _ in MODULES]
     if all(s == "pass" for s in statuses):
-        return "ready"
+        return "skeleton_ready"
     if any(s == "fail" for s in statuses):
         return "blocked"
     return "not_started"
@@ -289,11 +291,119 @@ def build_todos(states):
 
 
 HEADLINE = {
-    "ready": u"全部环节已完成，系统可以正常使用。",
+    "skeleton_ready": u"初始骨架已就绪（只代表装好；不代表长期运行验收，长期运行情况见下一节）。",
     "blocked": u"有环节没通过，先照下面待办处理完再交付。",
     "not_started": u"还有环节没开始，按各环节顺序往下做。",
 }
 LABEL = {"pass": u"已完成", "fail": u"未通过", "missing": u"未开始"}
+
+
+def _read_json(path):
+    try:
+        if os.path.isfile(path):
+            with io.open(path, "r", encoding="utf-8-sig") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return {}
+
+
+def long_run_status():
+    """长期运行四项：只读事实，没记录不硬造成功。"""
+    out = {}
+    led = LEDGER or u""
+
+    six = _read_json(os.path.join(led, SIX_JSON)) if led else {}
+    nrows = len(six.get("rows") or []) if isinstance(six, dict) else 0
+    nfocus = len(six.get("focus") or []) if isinstance(six, dict) else 0
+    out["six"] = {
+        "label": u"六维长期统计",
+        "status": "recorded" if (nrows or nfocus) else "none",
+        "detail": (u"已生成（累计 %d 条记录，训练重点 %d 项）" % (nrows, nfocus))
+                  if (nrows or nfocus) else u"暂无记录（完成校考或月检后生成）",
+    }
+
+    bs = _read_json(os.path.join(led, u"_备份", u"_自动备份状态.json")) if led else {}
+    if isinstance(bs, dict) and bs.get("last_run_time"):
+        last = u"%s" % bs.get("last_run_time")
+        dt = None
+        try:
+            dt = datetime.datetime.strptime(last[:10], "%Y-%m-%d").date()
+        except Exception:
+            dt = None
+        fresh = bool(dt and (datetime.date.today() - dt).days <= 8)
+        ok = bool(bs.get("ok"))
+        enc = bool(bs.get("encrypted") or bs.get("encrypted_media"))
+        media = bs.get("media") or u"—"
+        disaster = bs.get("disaster_ready")
+        if bs.get("same_disk") is True:
+            disaster = False
+        out["weekly_backup"] = {
+            "label": u"每周自动备份",
+            "status": "recorded" if (fresh and ok) else "attention",
+            "detail": u"最近自动备份 %s（%s；加密：%s；介质：%s；灾难恢复目标：%s）" % (
+                last[:16], u"成功" if ok else u"失败",
+                u"是" if enc else u"否", media,
+                u"是" if disaster is True else (u"否" if disaster is False else u"未确认")),
+        }
+    else:
+        out["weekly_backup"] = {
+            "label": u"每周自动备份",
+            "status": "none",
+            "detail": u"未见自动备份运行记录（需正式用户建 W 并跑过每周回读校验）",
+        }
+
+    scans = []
+    if led and os.path.isdir(led):
+        for pat in (u"_数据到期清单-*.md", u"_清理回执-*.md"):
+            scans.extend(glob.glob(os.path.join(led, pat)))
+    if scans:
+        latest = max(scans, key=lambda x: os.path.getmtime(x))
+        try:
+            ds = datetime.date.fromtimestamp(os.path.getmtime(latest)).strftime("%Y-%m-%d")
+        except Exception:
+            ds = u"日期未知"
+        out["retention_scan"] = {
+            "label": u"数据到期扫描",
+            "status": "recorded",
+            "detail": u"最近扫描 %s（只出清单与回执，默认不自动删）" % ds,
+        }
+    else:
+        out["retention_scan"] = {
+            "label": u"数据到期扫描",
+            "status": "none",
+            "detail": u"未见到期扫描或清理回执记录",
+        }
+
+    drill_lines = []
+    dp = os.path.join(led, u"_恢复演练.md") if led else u""
+    if dp and os.path.isfile(dp):
+        try:
+            with io.open(dp, "r", encoding="utf-8-sig") as f:
+                drill_lines = [x.strip() for x in f.read().splitlines() if x.strip()]
+        except Exception:
+            drill_lines = []
+    good = [x for x in drill_lines if u"恢复演练" in x and u"结论=可恢复" in x]
+    if good:
+        last_d = good[-1].split(u"｜")[0].strip()[:10] or u"日期未知"
+        out["drill"] = {
+            "label": u"恢复演练",
+            "status": "recorded",
+            "detail": u"最近一次恢复演练 %s（结论=可恢复）" % last_d,
+        }
+    elif drill_lines:
+        out["drill"] = {
+            "label": u"恢复演练",
+            "status": "attention",
+            "detail": u"有演练记录，但最近记录未见「结论=可恢复」",
+        }
+    else:
+        out["drill"] = {
+            "label": u"恢复演练",
+            "status": "none",
+            "detail": u"未见恢复演练记录（正式上线前必须至少完成一次）",
+        }
+    return out
 
 
 def build_report(states, now=None, card=None):
@@ -310,13 +420,19 @@ def build_report(states, now=None, card=None):
     L.append(u"## 一句话状态")
     L.append(HEADLINE[ov])
     L.append(u"")
-    L.append(u"## 各环节进度")
+    L.append(u"## 各环节进度（初始骨架）")
     for key, label in MODULES:
         st, detail = states[key]
         line = u"- %s：%s" % (label, LABEL[st])
         if detail:
             line += u"（%s）" % detail
         L.append(line)
+    L.append(u"")
+    live = long_run_status()
+    L.append(u"## 长期运行状态（不等于装好）")
+    for key in ("six", "weekly_backup", "retention_scan", "drill"):
+        item = live[key]
+        L.append(u"- %s：%s" % (item["label"], item["detail"]))
     L.append(u"")
     focus = six_focus()
     L.append(u"## 六维长期统计与下周训练重点")
@@ -349,7 +465,7 @@ def run_selftest():
     old_ledger = LEDGER
     d = tempfile.mkdtemp(prefix="edu_rep_")
     bad = 0
-    total = 11
+    total = 12
     IID = u"EDU-abcd2222"
     OTHER = u"EDU-other222"
 
@@ -402,6 +518,11 @@ def run_selftest():
         mp = os.path.join(d, u"_备份", MANIFEST_GLOB)
         if os.path.exists(mp):
             os.remove(mp)
+        bp = os.path.join(d, u"_备份", u"_自动备份状态.json")
+        if os.path.exists(bp):
+            os.remove(bp)
+        for sp in glob.glob(os.path.join(d, u"_数据到期清单-*.md")) + glob.glob(os.path.join(d, u"_清理回执-*.md")):
+            os.remove(sp)
         dp = os.path.join(d, u"_恢复演练.md")
         if os.path.exists(dp):
             os.remove(dp)
@@ -420,7 +541,7 @@ def run_selftest():
         # 案例1 全过且实例一致 → ready、无待办
         full_setup()
         st = collect_states()
-        ok1 = (overall(st) == "ready" and build_todos(st) == []
+        ok1 = (overall(st) == "skeleton_ready" and build_todos(st) == []
                and all(st[k][0] == "pass" for k, _ in MODULES))
         print(u"案例1 七环节全过且实例一致判可使用且无待办：%s" % (u"过" if ok1 else u"不合格"))
 
@@ -516,11 +637,29 @@ def run_selftest():
         ok11 = (u"六维长期统计与下周训练重点" in md11 and u"应用能力" in md11
                 and u"44.4%" in md11 and u"每天 1 组同类题" in md11)
         print(u"案例11 六维统计接入总报告并出训练重点：%s" % (u"过" if ok11 else u"不合格"))
+
+        # 案例12 长期运行状态分区：骨架就绪不等于系统可长期使用，四项事实照实展示
+        full_setup()
+        now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        wr(os.path.join(d, u"_备份", u"_自动备份状态.json"), json.dumps({
+            "last_run_time": now_s, "ok": True, "encrypted": True,
+            "media": u"removable", "same_disk": False, "disaster_ready": True},
+            ensure_ascii=False))
+        wr(os.path.join(d, u"_数据到期清单-20261222-090000.md"), u"# 清单\n")
+        st12 = collect_states()
+        md12, ov12, _t12 = build_report(st12, now=u"2026-12-22 09:00")
+        ok12 = (ov12 == "skeleton_ready"
+                and u"初始骨架已就绪" in md12
+                and u"长期运行状态（不等于装好）" in md12
+                and u"六维长期统计：" in md12 and u"最近自动备份" in md12
+                and u"数据到期扫描：" in md12 and u"恢复演练：最近一次恢复演练" in md12
+                and u"全部环节已完成，系统可以正常使用" not in md12)
+        print(u"案例12 骨架就绪与长期运行状态分开、四项事实可查：%s" % (u"过" if ok12 else u"不合格"))
     finally:
         LEDGER = old_ledger
         shutil.rmtree(d, ignore_errors=True)
 
-    bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, ok11))
+    bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, ok11, ok12))
     print(u"-" * 48)
     print(u"结论：%s" % (u"全部通过（%d/%d）" % (total, total) if bad == 0
                       else u"有 %d 项不通过" % bad))
@@ -561,6 +700,7 @@ def main():
                       and derive_active(card, states)[1] and derive_active(card, states)[2]},
             "todos": todos,
             "six_focus": six_focus(),
+            "long_run": long_run_status(),
             "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
         }
         jp = os.path.join(LEDGER, REPORT_JSON)

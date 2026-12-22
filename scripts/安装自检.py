@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R40（R2.9.30，2026-12-21；第 40 条：包外清单增 _复测排期表.md，㊷按 10 件实查）
+VERSION: R41（R2.9.31，2026-12-22；六维统计自测计数改判通过，不再写死旧的 8/8）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R40"
+VERSION = "R41"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1282,7 +1282,7 @@ try:
 except Exception as _e54:
     _m54.append(u"五表字段契约读不到/损坏：%s" % _e54)
 for _nm, _rel, _mark in (
-        (u"六维统计.py", u"全部通过（8/8）", u"生成日期"),
+        (u"六维统计.py", u"全部通过（10/10）", u"生成日期"),
         (u"星期课表.py", u"全部通过（6/6）", u"不猜"),
         (u"进度线索.py", u"全部通过（6/6）", u"昨天没有做课堂答疑")):
     _sp54 = os.path.join(ROOT, "scripts", _nm)
@@ -1328,8 +1328,8 @@ if os.path.exists(_ls55):
         _m55.append(u"六维统计缺固定落盘结构（schema/OUT_JSON/生成日期）")
     _r55b = subprocess.run([sys.executable, _ls55, "--selftest"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=300)
-    if _r55b.returncode != 0 or u"全部通过（8/8）" not in (_r55b.stdout or u""):
-        _m55.append(u"六维统计自测未达 8/8")
+    if _r55b.returncode != 0 or u"全部通过（10/10）" not in (_r55b.stdout or u""):
+        _m55.append(u"六维统计自测未达 10/10")
 else:
     _m55.append(u"缺 scripts/六维统计.py")
 _wz55 = os.path.join(ROOT, "scripts", u"家长向导.py")
@@ -1352,7 +1352,7 @@ if os.path.exists(_sh55):
 else:
     _m55.append(u"缺 scripts/共享层写入.py")
 add(u"㊿·f", u"R2.9.22 主要缺点六条（环境检测全组件/六维落盘/写入侧槽位/向导单步）", not _m55,
-    u"环境检测 26 组件齐、六维 10 列固定落盘 8/8、写入侧槽位复核退5、向导单步引导" if not _m55
+    u"环境检测 26 组件齐、六维 10 列固定落盘 10/10、写入侧槽位复核退5、向导单步引导" if not _m55
     else u"；".join(_m55[:3]))
 
 # ---------- ㊿·g R2.9.23 学科方法外挂包（math-models 试点，第 63 条） ----------

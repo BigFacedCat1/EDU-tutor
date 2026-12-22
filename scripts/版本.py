@@ -45,18 +45,18 @@ VERSION = "R3"
 # ================================================================
 # 唯一版本源：升版只改这里，别处不许再写死版本号
 # ================================================================
-SKILL_VERSION = "R2.9.30"
+SKILL_VERSION = "R2.9.31"
 WORKFLOW_VERSION = "V2.1.3"
 
 # 各脚本"最低可接受版本"。只作下限用：脚本自己升到更高版本一律判合格。
 SCRIPT_BASELINE = {
-    u"安装自检": "R40",
+    u"安装自检": "R41",
     u"实例校验": "R5",
     u"覆盖升级": "R20",
     u"定时体检": "R2",
     u"版本归档": "R2",
     u"环境检测": "R4",
-    u"待办扫描": "R1",
+    u"待办扫描": "R2",
     u"播报整理": "R2",
     u"编号迁移": "R1",
     u"共享层写入": "R2",
@@ -72,7 +72,7 @@ SCRIPT_BASELINE = {
     u"飞书建表": "R2",
     u"教材识别": "R2",
     u"自动验收": "R2",
-    u"总报告": "R3",
+    u"总报告": "R4",
     u"六维统计": "R3",
     u"星期课表": "R1",
     u"进度线索": "R1",
@@ -278,7 +278,7 @@ def check():
     # V3+V6：脚本只判「可解析且 ≥ 基线」，并核对基线表覆盖度
     scripts = {}
     for fn in sorted(os.listdir(HERE)):
-        if not fn.endswith(".py") or fn in ("版本.py", "__init__.py", "upgrade.py"):
+        if not fn.endswith(".py") or fn in ("版本.py", "__init__.py", "upgrade.py", "install.py"):
             continue
         scripts[fn[:-3]] = None
     for name in scripts:

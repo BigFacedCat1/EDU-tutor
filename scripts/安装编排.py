@@ -569,6 +569,19 @@ def do_selftest():
         ok9 = False
         if plan_d:
             bk = importlib.import_module(u"备份")
+            # P0-3 起 weekly-verify 还要核真实运行状态与备份文件；夹具补齐，避免停滞在旧假数据
+            bkdir = os.path.join(tmp, u"_备份")
+            if not os.path.isdir(bkdir):
+                os.makedirs(bkdir)
+            zip_p = os.path.join(bkdir, u"学情台账-test.zip")
+            with open(zip_p, "wb") as zf:
+                zf.write(b"PKTEST")
+            st_p = os.path.join(bkdir, u"_自动备份状态.json")
+            w(st_p, json.dumps({
+                "last_run_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "ok": True, "encrypted": True, "media": "removable",
+                "same_disk": False, "disaster_ready": True,
+                "zip": zip_p, "target": u"E:\\备份"}, ensure_ascii=False))
             job = dict(plan_d)
             job["cron_job_id"] = "w-orch-test"
             for k in ("schema", "created_at", "schedule_spoken", "runtime_note",
