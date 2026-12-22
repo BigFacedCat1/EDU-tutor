@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 家长向导（一次性向导 + 状态页 + 一页式家长报告）
-VERSION: R3（R2.9.22：新增 --next 单步引导——一次只推进一步、只给一件要做的事，
+VERSION: R5（R2.9.32：--report/--all 自动刷新 家长报告.json/.md/-同步.txt，供小程序同步）
+R4/R3（R2.9.22：新增 --next 单步引导——一次只推进一步、只给一件要做的事，
              做完回执后再看下一步；不再一次甩一整张清单）
 
 它解决什么：
@@ -23,7 +24,7 @@ VERSION: R3（R2.9.22：新增 --next 单步引导——一次只推进一步、
   python scripts\\家长向导.py --rules
   python scripts\\家长向导.py --selftest
 """
-import io, os, sys, json, datetime
+import io, os, sys, json, datetime, subprocess
 
 try:
     import 备份 as _backup_mod
@@ -40,7 +41,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R4"
+VERSION = "R5"
 ANSWER_NAME = u"_家长向导答案.json"
 STATUS_NAME = u"_状态页.md"
 REPORT_NAME = u"_一页式家长报告.md"
@@ -557,6 +558,15 @@ def main():
             rp = os.path.join(LEDGER, REPORT_NAME)
             wr(rp, build_report(data))
             print(u"一页式家长报告：%s" % rp)
+            _parent = os.path.join(HERE, u"家长报告.py")
+            if os.path.isfile(_parent):
+                try:
+                    _prc = subprocess.run([sys.executable, _parent, "--ledger", LEDGER, "--from-six", "--quiet"],
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+                    if _prc.returncode == 0:
+                        print(u"家长报告同步包：%s" % os.path.join(LEDGER, u"家长报告-同步.txt"))
+                except Exception as _e:
+                    print(u"[家长报告] 自动刷新失败：%s" % _e)
     else:
         # 默认只跑向导时，顺带把建定时清单打印出来
         print(u"\n接下来建五条定时（照念，脚本不替你建）：")

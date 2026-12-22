@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 六维长期统计（R2.9.20 第 6 条加固）
-VERSION: R2（R2.9.22：字段闭合——每行必带 生成日期，10 列与契约 six_dim_long_stats.fields
+VERSION: R4（R2.9.32：落盘后自动触发 家长报告.py，生成家长报告与小程序同步包）
+R3（R2.9.22：字段闭合——每行必带 生成日期，10 列与契约 six_dim_long_stats.fields
              一一对应；--ledger 模式同时落 六维长期统计.json（带 schema 与 fields，只增行不改旧行），
              周报/月报/校考分析一律读这份固定结构，不再靠模型重新解释）
 
@@ -24,14 +25,14 @@ VERSION: R2（R2.9.22：字段闭合——每行必带 生成日期，10 列与�
   python scripts\\六维统计.py --selftest
 退出码：0 成功｜2 输入错误｜3 无数据（不硬编百分比）
 """
-import io, os, sys, re, json, csv, glob, datetime
+import io, os, sys, re, json, csv, glob, datetime, subprocess
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
 
-VERSION = "R3"
+VERSION = "R4"
 STATS_SCHEMA = "edu-six-dim-long-stats/v1"
 STATS_FIELDS = [u"科目", u"时间窗", u"维度", u"维度得分率", u"失分贡献率",
                 u"证据覆盖率", u"未归因值", u"置信度", u"样本数", u"生成日期"]
@@ -451,6 +452,17 @@ def main():
         with io.open(jp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
         print(u"已写入 %s（固定 10 列，增 %d 行，旧行原样保留）" % (jp, len(added)))
+        if "--no-parent" not in sys.argv:
+            _parent = os.path.join(HERE, u"家长报告.py")
+            if os.path.isfile(_parent):
+                try:
+                    _env = dict(os.environ)
+                    _env["PYTHONIOENCODING"] = "utf-8"
+                    subprocess.run([sys.executable, _parent, "--ledger", ledger, "--from-six", "--quiet"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=_env)
+                    print(u"已自动刷新家长报告：%s" % os.path.join(ledger, u"家长报告-同步.txt"))
+                except Exception as _e:
+                    print(u"[家长报告] 自动生成失败：%s" % _e)
     print(render_md(out, today, last_review, focus))
     return 0
 
