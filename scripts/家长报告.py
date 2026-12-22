@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 家长报告自动生成（校考六维 -> 家长报告 -> 小程序同步包）
-VERSION: R1（R2.9.32：六维统计落盘后自动刷新家长报告；生成 家长报告.json / 家长报告.md /
-              家长报告-同步.txt 三件套，供「学情小账本」小程序家长手动一键同步）
+VERSION: R2（R2.9.33：优先读取 学情台账/学生配置.json 覆盖孩子昵称/年级，并附带学段/学期等字段；
+              未建配置时沿用 _家长向导答案.json；仍输出 家长报告.json / 家长报告.md / 家长报告-同步.txt）
 
 它解决什么：
   六维长期统计原来只产出内部统计表，家长看不到「哪里稳定丢分、下周练什么」。
@@ -28,7 +28,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R1"
+VERSION = "R2"
 SCHEMA = "edu-parent-report/v1"
 REPORT_JSON = u"家长报告.json"
 REPORT_MD = u"家长报告.md"
@@ -40,6 +40,13 @@ DIMS = [u"基础识记", u"术语辨析", u"概念理解", u"应用能力", u"�
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+try:
+    import 学生配置 as _stu
+except Exception:
+    _stu = None
 
 RULES = [
     ("R01", u"自动生成：六维统计 --ledger 成功后自动刷新 家长报告.json/.md/-同步.txt；家长向导 --report/--all 也自动刷新"),
@@ -47,6 +54,7 @@ RULES = [
     ("R03", u"同步包 schema=edu-parent-report/v1，单行紧凑 JSON，不包含本机路径/账号/密钥等隐私信息"),
     ("R04", u"报告必须含孩子昵称与年级、各科薄弱维度、得分率、失分贡献率、置信度、下周训练重点和六维明细"),
     ("R05", u"无六维数据时写「暂无校考六维数据」并生成空态报告，不硬编薄弱维度"),
+    ("R06", u"孩子昵称/年级优先取 学情台账/学生配置.json（存在时覆盖），未建配置时沿用 _家长向导答案.json；同步包可多带 stage/term 字段，小程序旧版可忽略"),
 ]
 
 
@@ -133,6 +141,21 @@ def build_payload(ledger):
     answers = _read_json(os.path.join(ledger, ANSWER_NAME)) or {}
     nickname = (answers.get("child_nickname") or u"孩子").strip() or u"孩子"
     grade = (answers.get("grade") or u"").strip()
+    cfg_stage = cfg_term = cfg_region = cfg_textbook = u""
+    config_used = False
+    if _stu is not None:
+        try:
+            cfg, cinfo = _stu.load(ledger)
+            if cinfo.get("exists"):
+                config_used = True
+                nickname = ((cfg.get("child_nickname") or u"").strip() or nickname)
+                grade = ((cfg.get("grade") or u"").strip() or grade)
+                cfg_stage = (cfg.get("stage") or u"").strip()
+                cfg_term = (cfg.get("term") or u"").strip()
+                cfg_region = (cfg.get("region") or u"").strip()
+                cfg_textbook = (cfg.get("textbook_version") or u"").strip()
+        except Exception:
+            pass
     six = _read_json(os.path.join(ledger, SIX_JSON)) or {}
     rows = six.get("rows") or []
     focus = six.get("focus") or []
@@ -191,7 +214,9 @@ def build_payload(ledger):
         "version": VERSION,
         "generated_at": _now(),
         "title": u"家长报告",
-        "child": {"nickname": nickname, "grade": grade},
+        "child": {"nickname": nickname, "grade": grade,
+                  "stage": cfg_stage, "term": cfg_term,
+                  "region": cfg_region, "textbook_version": cfg_textbook},
         "available": available,
         "last_review": last_review,
         "subject_count": len(subjects),
@@ -202,6 +227,7 @@ def build_payload(ledger):
             "name": u"大脸猫学习工具",
             "six_stats_schema": six.get("schema") or u"",
             "skill_version": _skill_version(),
+            "student_config_used": config_used,
         },
         "sync_hint": u"把本文件全文复制到剪贴板，或把「%s」发到微信文件传输助手；打开学情小账本 → 学情 → 家长报告，点一键同步或选择文件。" % REPORT_SYNC,
     }
@@ -212,7 +238,10 @@ def render_md(payload):
     child = payload.get("child") or {}
     lines = [u"# 家长报告", u"",
              u"- 生成时间：%s" % payload.get("generated_at", u""),
-             u"- 孩子：%s（%s）" % (child.get("nickname") or u"孩子", child.get("grade") or u"未填年级"),
+             u"- 孩子：%s（%s %s %s）" % (child.get("nickname") or u"孩子",
+                                         child.get("stage") or u"",
+                                         child.get("grade") or u"未填年级",
+                                         child.get("term") or u""),
              u"- 数据范围：校考六维长期统计（累计）",
              u""]
     if payload.get("available"):
@@ -359,6 +388,20 @@ def run_selftest():
         ok5 = (r5.returncode == 0 and os.path.isfile(os.path.join(ledger, REPORT_SYNC))
                and (_read_json(os.path.join(ledger, REPORT_JSON)) or {}).get("schema") == SCHEMA)
         print(u"案例5 六维统计成功后自动生成家长报告：%s" % (u"过" if ok5 else u"不合格")); bad += 0 if ok5 else 1
+
+        if _stu is None:
+            print(u"案例6 学生配置覆盖昵称/年级：不合格（缺 学生配置.py）"); bad += 1
+        else:
+            _stu.init_config(ledger, {"child_nickname": u"暖暖", "stage": u"初中",
+                                      "grade": u"初二", "term": u"上学期"})
+            rc6 = run(ledger, from_six=True, quiet=True)
+            p6 = _read_json(os.path.join(ledger, REPORT_JSON)) or {}
+            c6 = p6.get("child") or {}
+            ok6 = (rc6 == 0 and c6.get("nickname") == u"暖暖" and c6.get("grade") == u"初二"
+                   and c6.get("stage") == u"初中" and c6.get("term") == u"上学期"
+                   and (p6.get("source") or {}).get("student_config_used") is True
+                   and u"暖暖" in _read_text(os.path.join(ledger, REPORT_MD)))
+            print(u"案例6 学生配置覆盖昵称/年级并写入报告：%s" % (u"过" if ok6 else u"不合格")); bad += 0 if ok6 else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         if old is not None:

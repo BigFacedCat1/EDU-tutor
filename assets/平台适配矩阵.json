@@ -1,0 +1,74 @@
+{
+  "schema": "edu-platform-matrix/v1",
+  "description": "跨智能体适配矩阵：能力探测失败即按降级矩阵执行，不把同一份提示词当作可移植。",
+  "platforms": {
+    "windows": {
+      "label": "Windows 本地完整版",
+      "python": true,
+      "filesystem": true,
+      "cron": true,
+      "feishu": true,
+      "image": true,
+      "voice": true,
+      "doc": true,
+      "long_running": true
+    },
+    "ipad-linux": {
+      "label": "iPad 云端 Linux 完整版",
+      "python": true,
+      "filesystem": true,
+      "cron": true,
+      "feishu": true,
+      "image": true,
+      "voice": true,
+      "doc": true,
+      "long_running": false
+    },
+    "chat-agent": {
+      "label": "通用对话智能体（无本地脚本）",
+      "python": false,
+      "filesystem": false,
+      "cron": false,
+      "feishu": false,
+      "image": true,
+      "voice": true,
+      "doc": true,
+      "long_running": false
+    }
+  },
+  "features": {
+    "python": {
+      "missing": "不能跑确定性脚本，降级为规则执行卡；统计/排期/备份标为未验收",
+      "scripts": [
+        "学生配置",
+        "每日计划",
+        "能力诊断",
+        "知识图谱",
+        "六维统计",
+        "内容评测",
+        "备份恢复"
+      ]
+    },
+    "filesystem": {
+      "missing": "不落本地台账，改用平台文档承载；跨窗共享与历史追踪降级，不宣称数据不丢"
+    },
+    "cron": {
+      "missing": "不建自动定时，改为家长手动发开窗口令；不宣称长期自动运行"
+    },
+    "feishu": {
+      "missing": "只保留本地台账与 CSV，不写飞书五表；跨端同步由人工导出"
+    },
+    "image": {
+      "missing": "不做图片/拍照入库，改文字录入"
+    },
+    "voice": {
+      "missing": "不做语音输入，改文字输入"
+    },
+    "doc": {
+      "missing": "不生成/读取文档，改纯文本输出"
+    },
+    "long_running": {
+      "missing": "不宣称生产可用；必须补齐双设备 E01–E10 与真实恢复演练证据"
+    }
+  }
+}

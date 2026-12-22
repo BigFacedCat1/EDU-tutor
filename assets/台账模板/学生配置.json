@@ -1,0 +1,25 @@
+{
+  "schema": "edu-student-config/v1",
+  "child_nickname": "孩子",
+  "stage": "初中",
+  "grade": "初一",
+  "term": "上学期",
+  "region": "",
+  "textbook_version": "人教版",
+  "exam_mode": "中考",
+  "subjects": [
+    "语文",
+    "数学",
+    "英语",
+    "道法",
+    "历史",
+    "地理",
+    "生物"
+  ],
+  "weekly_available_hours": 5,
+  "homework_pressure": "中",
+  "base_level": "标准",
+  "target_level": "提高",
+  "weak_subjects": [],
+  "parent_support": "每天固定 10 分钟复盘，周末一起看一次周报"
+}

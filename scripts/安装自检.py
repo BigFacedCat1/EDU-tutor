@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R41"
+VERSION = "R42"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -900,7 +900,8 @@ add(u"㊶", u"安装编排与阻断（P0）", not _m41,
 # 编排里必须有完整清单；有真台账时按清单实查，缺一件就点名。
 _PACK = [u"_共享层变更日志.md", u"_写入锁.md", u"_个人信息核对戳.md",
          u"_数据授权与留痕.md", u"_跨窗转交单.md", u"_复测排期表.md", u"家长规则补充.md",
-         u"课时进度.md", u"错题库-S.csv", u"教材页码对照表.md"]
+         u"课时进度.md", u"错题库-S.csv", u"教材页码对照表.md",
+         u"学生配置.json", u"知识图谱.csv"]
 _m42 = []
 if not os.path.exists(_orch):
     _m42.append(u"缺 scripts/安装编排.py：没有「一次建齐」的执行体")
@@ -924,7 +925,7 @@ if LED and os.path.isdir(LED):
         _m42.append(u"台账里还缺 %d 件：%s（跑 python scripts\\安装编排.py --init-ledger 一次补齐）"
                     % (len(_lost42), u"、".join(_lost42[:4])))
 add(u"㊷", u"包外文件一次建齐（P0）", not _m42,
-    (u"清单 10 件齐、真台账按清单实查通过" if (_have42 and not _m42) else
+    (u"清单 %d 件齐、真台账按清单实查通过" % len(_PACK) if (_have42 and not _m42) else
      (u"清单齐（本机无台账，未实查）" if not _m42 else (u"缺：" + u"；".join(_m42[:3])))))
 
 # ---------- ㊸ 备份与数据到期（P1/P2，R2.8.0）----------
@@ -1430,6 +1431,50 @@ else:
 add(u"㊿·h", u"R2.9.24 升级默认不写学情台账（--fill-progress 开关）", not _m57,
     u"默认只出候选不写盘；写盘受 --fill-progress 与 not DRY 双重约束；R35 规则在" if not _m57
     else u"；".join(_m57[:3]))
+
+# ---------- ㊿·i R2.9.33 产品化加固（学生配置/诊断/每日计划/知识图谱/内容评测/平台适配） ----------
+_m58 = []
+_pdt58 = [
+    (u"学生配置.py", u"全部通过（5/5）"),
+    (u"能力诊断.py", u"全部通过（5/5）"),
+    (u"每日计划.py", u"全部通过（5/5）"),
+    (u"知识图谱.py", u"全部通过（6/6）"),
+    (u"内容评测.py", u"全部通过（6/6）"),
+    (u"平台适配.py", u"全部通过（6/6）"),
+]
+for _sc58, _kw58 in _pdt58:
+    _sp58 = os.path.join(ROOT, "scripts", _sc58)
+    if not os.path.exists(_sp58):
+        _m58.append(u"缺 scripts/%s" % _sc58)
+        continue
+    try:
+        _r58 = subprocess.run([sys.executable, _sp58, "--selftest"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=300)
+        if _r58.returncode != 0 or _kw58 not in (_r58.stdout or u""):
+            _m58.append(u"%s 回归未过（退码 %d，需含 %s）" % (_sc58, _r58.returncode, _kw58))
+        _r58r = subprocess.run([sys.executable, _sp58, "--rules"], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=120)
+        if _r58r.returncode != 0:
+            _m58.append(u"%s --rules 不可用" % _sc58)
+    except Exception as _e58:
+        _m58.append(u"%s 自测跑不起来：%s" % (_sc58, _e58))
+for _rel58 in (
+    os.path.join("assets", u"学段年级适配矩阵.json"),
+    os.path.join("assets", u"平台适配矩阵.json"),
+    os.path.join("assets", u"台账模板", u"学生配置.json"),
+    os.path.join("assets", u"台账模板", u"能力诊断作答模板.csv"),
+    os.path.join("assets", u"台账模板", u"知识图谱.csv"),
+    os.path.join("assets", u"评测集", u"评测题模板.csv"),
+    os.path.join("assets", u"评测集", u"评分模板.csv"),
+):
+    if not os.path.exists(os.path.join(ROOT, _rel58)):
+        _m58.append(u"缺 assets 文件：%s" % _rel58)
+_ar58 = os.path.join(ROOT, "scripts", u"安装编排.py")
+if os.path.exists(_ar58) and (u"学生配置.json" not in rd(_ar58) or u"知识图谱.csv" not in rd(_ar58)):
+    _m58.append(u"安装编排 PACK_FILES 未纳入 学生配置.json / 知识图谱.csv")
+add(u"㊿·i", u"R2.9.33 产品化加固（学生配置/诊断/每日计划/图谱/评测/平台适配）", not _m58,
+    u"6 个新脚本与 7 个资产齐、自测全过、规则可用、安装编排已纳入新模板" if not _m58
+    else u"；".join(_m58[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:
