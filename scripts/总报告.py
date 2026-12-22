@@ -30,11 +30,21 @@ R2（R2.9.19）加固：
 import io, os, sys, json, datetime
 
 try:
+    import 备份 as _backup_mod
+except Exception:
+    _backup_mod = None
+
+try:
+    import 六维统计 as _six_mod
+except Exception:
+    _six_mod = None
+
+try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
-VERSION = "R2"
+VERSION = "R3"
 REPORT_MD = u"_总报告.md"
 REPORT_JSON = u"_总报告.json"
 CARD_NAME = u"_实例身份卡.json"
@@ -43,6 +53,7 @@ TEXTBOOK_RECEIPT = u"_教材识别回执.json"
 ACCEPT_RECEIPT = u"_自动验收回执.json"
 REAL_NAME = u"_真机验收.json"
 MANIFEST_GLOB = u"_备份manifest.json"
+SIX_JSON = u"六维长期统计.json"
 FIVE_TABLE_SLOTS = (u"学习记录", u"错题", u"周月检", u"校考", u"教材")
 REQUIRED_CRON_SLOTS = (u"E", u"A", u"B", u"C")
 
@@ -53,7 +64,7 @@ MODULES = [
     ("textbook", u"教材照片建档"),
     ("accept", u"定时自动验收"),
     ("real", u"真机验收"),
-    ("backup", u"异盘加密备份"),
+    ("backup", u"备份与恢复演练"),
     ("active", u"系统激活（五表＋定时＋验收）"),
 ]
 
@@ -64,7 +75,7 @@ TODO_SENTENCE = {
     "textbook": u"按点名的科目重拍教材照片（封面、版权页、目录、当前单元页），再识别",
     "accept": u"重新建一条一次性定时，到点等它自动回执，不要手动补发",
     "real": u"照真机验收单把没做的项逐项做完并贴证据",
-    "backup": u"建一个异盘或加密备份，照备份协议做",
+    "backup": u"建一份异盘加密备份，并按备份协议完成一次恢复演练",
     "active": u"到系统规则窗把还差的那几样补齐（五张表、四条主定时、真机验收），让系统状态变成已激活",
 }
 
@@ -77,6 +88,7 @@ RULES = [
     ("G06", "总状态三档：全部完成可使用 / 有未通过先救 / 仅未开始按序往下做"),
     ("G07", "逐项核对实例 ID：三份回执、真机验收档、最新备份 manifest 的 instance_id 必须等于本机身份卡实例 ID；缺标识或属于别的实例一律判未通过并注明「非本实例，已拒绝计入」，拒绝跨实例拼单"),
     ("G08", "五表完成≠系统完成：新增「系统激活」环节，五张表已绑＋四条主定时已登记＋真机验收 PASS 三者全真才通过，未通过须点名还差哪样"),
+    ("G09", "备份按真实性分级：同盘只显示「防误删备份」，不写成灾难恢复；须异盘＋removable/offsite＋加密＋该包演练可恢复才算备份环节通过"),
 ]
 
 
@@ -187,7 +199,13 @@ def backup_status(cid):
         return "fail", u"非本实例备份（缺实例标识），已拒绝计入"
     if not cid or mid != cid:
         return "fail", u"非本实例备份（属于 %s），已拒绝计入" % mid
-    return "pass", u""
+    if _backup_mod is None:
+        return "fail", u"备份分级脚本缺失，无法核对真实性"
+    cls = _backup_mod.classify_manifest(m, LEDGER)
+    detail = cls.get("level") or u"备份状态未知"
+    if cls.get("same_disk") is True:
+        detail = detail.replace(u"｜已完成恢复演练", u"｜已演练（仅同盘）")
+    return ("pass" if cls.get("complete") else "fail"), detail
 
 
 def derive_active(card, states):
@@ -219,6 +237,18 @@ def active_status(card, states, cid):
     if (card.get("state") or {}).get("active"):
         detail += u"（身份卡状态与回执不符，已按实际计）"
     return "fail", detail
+
+
+def six_focus():
+    """从六维长期统计.json 取自动生成的薄弱维度/失分贡献率/下周训练重点。"""
+    d = load_json(SIX_JSON)
+    focus = d.get("focus") or []
+    if not focus and d.get("rows") and _six_mod is not None:
+        try:
+            focus = _six_mod.build_focus(d.get("rows") or [])
+        except Exception:
+            focus = []
+    return focus if isinstance(focus, list) else []
 
 
 def collect_states():
@@ -288,6 +318,17 @@ def build_report(states, now=None, card=None):
             line += u"（%s）" % detail
         L.append(line)
     L.append(u"")
+    focus = six_focus()
+    L.append(u"## 六维长期统计与下周训练重点")
+    if focus:
+        for f in focus[:5]:
+            L.append(u"- %s：薄弱「%s」（得分率 %s，失分贡献率 %s）；下周训练重点：%s" % (
+                f.get(u"科目") or u"—", f.get(u"薄弱维度") or u"—",
+                f.get(u"薄弱维度得分率") or u"—", f.get(u"薄弱维度失分贡献率") or u"—",
+                f.get(u"下周训练重点") or u"—"))
+    else:
+        L.append(u"- 暂无六维长期统计（完整校考卷或月检后自动生成，不硬编）。")
+    L.append(u"")
     L.append(u"## 需要您做的（最多三条）")
     todos = build_todos(states)
     if todos:
@@ -308,7 +349,7 @@ def run_selftest():
     old_ledger = LEDGER
     d = tempfile.mkdtemp(prefix="edu_rep_")
     bad = 0
-    total = 7
+    total = 11
     IID = u"EDU-abcd2222"
     OTHER = u"EDU-other222"
 
@@ -334,22 +375,36 @@ def run_selftest():
                 "items": dict(("E%02d" % i, {"status": status, "evidence": "e", "note": "",
                                               "updated": ""}) for i in range(1, 11))}
 
-    def manifest(iid=IID):
+    def manifest(iid=IID, same_disk=False, media=u"removable", encrypted=True,
+                 disaster_ready=True, archive_name=u"学情台账-测试.zip", drill=True):
         p = os.path.join(d, u"_备份")
         if not os.path.isdir(p):
             os.makedirs(p)
         wr(os.path.join(p, MANIFEST_GLOB),
-           json.dumps({"manifest_version": "x", "instance_id": iid, "files": []},
-                      ensure_ascii=False))
+           json.dumps({"manifest_version": "edu-backup-manifest/v1", "instance_id": iid,
+                       "source_ledger": d, "target_dir": u"E:\\备份" if not same_disk else d,
+                       "archive_name": archive_name, "media": media,
+                       "same_disk": same_disk, "encrypted": bool(encrypted),
+                       "encrypted_media": False, "disaster_ready": bool(disaster_ready),
+                       "files": []}, ensure_ascii=False))
+        dp = os.path.join(d, u"_恢复演练.md")
+        if drill:
+            wr(dp, u"2026-12-17｜恢复演练｜来源=%s｜清单=有｜比对 0 件｜一致 0｜不一致 0｜结论=可恢复\n"
+               % archive_name)
+        elif os.path.exists(dp):
+            os.remove(dp)
 
     def clean():
-        for fn in (TABLES_RECEIPT, TEXTBOOK_RECEIPT, ACCEPT_RECEIPT, REAL_NAME, CARD_NAME):
+        for fn in (TABLES_RECEIPT, TEXTBOOK_RECEIPT, ACCEPT_RECEIPT, REAL_NAME, CARD_NAME, SIX_JSON):
             fp = os.path.join(d, fn)
             if os.path.exists(fp):
                 os.remove(fp)
         mp = os.path.join(d, u"_备份", MANIFEST_GLOB)
         if os.path.exists(mp):
             os.remove(mp)
+        dp = os.path.join(d, u"_恢复演练.md")
+        if os.path.exists(dp):
+            os.remove(dp)
 
     def full_setup():
         clean()
@@ -421,11 +476,51 @@ def run_selftest():
         ok7 = (u"C:\\" not in md7 and u".json" not in md7 and u"/home" not in md7
                and u"教材照片建档：未通过（非本实例回执" in md7 and u"本机实例：%s" % IID in md7)
         print(u"案例7 报告不甩路径与文件名且写清本机实例：%s" % (u"过" if ok7 else u"不合格"))
+
+        # 案例8 同盘备份：只能显示防误删备份，不能判过/写成灾难恢复
+        full_setup()
+        manifest(same_disk=True, media=u"internal", encrypted=False,
+                 disaster_ready=False, drill=False)
+        st8 = collect_states()
+        ok8 = (st8["backup"][0] == "fail" and u"防误删备份" in st8["backup"][1]
+               and u"灾难恢复" not in st8["backup"][1]
+               and TODO_SENTENCE["backup"] in build_todos(st8))
+        print(u"案例8 同盘只标防误删备份且不判过：%s" % (u"过" if ok8 else u"不合格"))
+
+        # 案例9 异盘加密但没做恢复演练：不能判过
+        full_setup()
+        manifest(drill=False)
+        st9 = collect_states()
+        ok9 = (st9["backup"][0] == "fail" and u"未完成恢复演练" in st9["backup"][1])
+        print(u"案例9 异盘加密未演练不判过：%s" % (u"过" if ok9 else u"不合格"))
+
+        # 案例10 异盘加密且该包演练可恢复：备份环节通过并写明等级
+        full_setup()
+        st10 = collect_states()
+        ok10 = (st10["backup"][0] == "pass" and u"加密异盘备份" in st10["backup"][1]
+                and u"已完成恢复演练" in st10["backup"][1])
+        print(u"案例10 四档分级与演练闭环判过：%s" % (u"过" if ok10 else u"不合格"))
+
+        # 案例11 六维长期统计接入总报告：自动列薄弱维度、失分贡献率、下周训练重点
+        full_setup()
+        wr(os.path.join(d, SIX_JSON), json.dumps({
+            "schema": "edu-six-dim-long-stats/v1", "focus": [{
+                "科目": u"数学", "时间窗": u"累计", "薄弱维度": u"应用能力",
+                "薄弱维度得分率": u"60.0%", "薄弱维度失分贡献率": u"44.4%",
+                "最大失分维度": u"应用能力", "最大失分贡献率": u"44.4%",
+                "置信度": u"中",
+                "下周训练重点": u"数学先补「应用能力」（得分率 60.0%，失分贡献率 44.4%）：每天 1 组同类题"}],
+            "rows": []}, ensure_ascii=False))
+        st11 = collect_states()
+        md11, _ov11, _t11 = build_report(st11, now=u"2026-12-17 09:00")
+        ok11 = (u"六维长期统计与下周训练重点" in md11 and u"应用能力" in md11
+                and u"44.4%" in md11 and u"每天 1 组同类题" in md11)
+        print(u"案例11 六维统计接入总报告并出训练重点：%s" % (u"过" if ok11 else u"不合格"))
     finally:
         LEDGER = old_ledger
         shutil.rmtree(d, ignore_errors=True)
 
-    bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6, ok7))
+    bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10, ok11))
     print(u"-" * 48)
     print(u"结论：%s" % (u"全部通过（%d/%d）" % (total, total) if bad == 0
                       else u"有 %d 项不通过" % bad))
@@ -465,6 +560,7 @@ def main():
                       "active": derive_active(card, states)[0]
                       and derive_active(card, states)[1] and derive_active(card, states)[2]},
             "todos": todos,
+            "six_focus": six_focus(),
             "generated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
         }
         jp = os.path.join(LEDGER, REPORT_JSON)

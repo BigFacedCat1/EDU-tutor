@@ -39,7 +39,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R3"
+VERSION = "R4"
 MANIFEST_NAME = u"_备份manifest.json"
 MANIFEST_SCHEMA = "edu-backup-manifest/v1"
 MEDIA_TYPES = ("internal", "removable", "offsite", "cloud")
@@ -137,25 +137,93 @@ def read_instance_id(led):
         return u""
 
 
-def build_manifest(led, files, media, encrypted):
+def build_manifest(led, files, media, encrypted, target_dir=u"", samedisk=None,
+                   encrypted_media=False, archive_name=u""):
     entries, total = [], 0
     for p in files:
         rel = os.path.relpath(p, led).replace(os.sep, "/")
         size = os.path.getsize(p)
         total += size
         entries.append({"path": rel, "size": size, "sha256": sha_file(p)})
+    sd = bool(samedisk) if samedisk is not None else None
+    disaster = bool((media in DISASTER_MEDIA) and (sd is False))
     return {
         "manifest_version": MANIFEST_SCHEMA,
         "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "created_by": u"备份.py " + VERSION,
         "instance_id": read_instance_id(led),
         "source_ledger": os.path.abspath(led),
+        "target_dir": os.path.abspath(target_dir) if target_dir else u"",
+        "archive_name": archive_name,
         "media": media,
+        "same_disk": sd,
         "encrypted": bool(encrypted),
+        "encrypted_media": bool(encrypted_media),
+        "disaster_ready": disaster,
         "file_count": len(entries),
         "total_bytes": total,
         "files": sorted(entries, key=lambda x: x["path"]),
     }
+
+
+def read_drill_lines(led):
+    """读 _恢复演练.md 的非空行；读不到返回空列表。"""
+    p = os.path.join(led or u"", u"_恢复演练.md")
+    if not led or not os.path.isfile(p):
+        return []
+    try:
+        return [ln.strip() for ln in io.open(p, "r", encoding="utf-8-sig").read().splitlines()
+                if ln.strip()]
+    except Exception:
+        return []
+
+
+def drill_passed(led, archive_name=u""):
+    """最近一条结论=可恢复的演练是否对应这份备份包。"""
+    for ln in reversed(read_drill_lines(led)):
+        if u"恢复演练" not in ln or u"结论=可恢复" not in ln:
+            continue
+        if archive_name and (u"来源=%s" % archive_name) not in ln:
+            continue
+        return True
+    return False
+
+
+def classify_manifest(m, led=u""):
+    """把 manifest 事实翻译成四档可信标签；同盘只说「防误删备份」。
+    返回 dict: level(大字标签), disaster_ready, encrypted, same_disk, drill_done,
+    complete(可算灾难恢复闭环), facts(一句话事实)。"""
+    m = m if isinstance(m, dict) else {}
+    media = (m.get("media") or u"").strip()
+    encrypted = bool(m.get("encrypted")) or bool(m.get("encrypted_media"))
+    sd = m.get("same_disk")
+    if sd is None and m.get("target_dir") and m.get("source_ledger"):
+        sd = same_disk(m.get("source_ledger"), m.get("target_dir"))
+    if sd is None:
+        # 旧包没有磁盘关系记录：宁保守，不把未知当灾难恢复。
+        sd = True if media not in DISASTER_MEDIA else None
+    disaster = bool(m.get("disaster_ready")) if "disaster_ready" in m else (
+        sd is False and media in DISASTER_MEDIA)
+    if sd is True:
+        disaster = False
+        level = u"加密防误删备份（同盘）" if encrypted else u"防误删备份（同盘）"
+    elif disaster:
+        level = u"加密异盘备份" if encrypted else u"异盘备份（未加密）"
+    elif sd is False:
+        level = u"加密异盘备份（非灾难）" if encrypted else u"异盘备份（非灾难）"
+    else:
+        level = u"普通备份（是否异盘未核）"
+    arch = (m.get("archive_name") or u"").strip()
+    drill = drill_passed(led, arch) if led else False
+    complete = bool(disaster and encrypted and drill)
+    if drill:
+        level = level + u"｜已完成恢复演练"
+    else:
+        level = level + u"｜未完成恢复演练"
+    facts = u"%s｜%s" % (level, u"可算灾难恢复闭环" if complete else u"未达灾难恢复闭环")
+    return {"level": level, "disaster_ready": bool(disaster),
+            "encrypted": bool(encrypted), "same_disk": sd,
+            "drill_done": bool(drill), "complete": complete, "facts": facts}
 
 
 def open_zip_for_write(zpath, password):
@@ -231,7 +299,11 @@ def do_backup(led, to, media, password, encrypted_media, for_auto=False):
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M")
     zname = u"学情台账-%s%s.zip" % (ts, u"-加密" if password else u"")
     zpath = os.path.join(to, zname)
-    manifest = build_manifest(led, files, media, bool(password) or encrypted_media)
+    samedisk = same_disk(led, to)
+    manifest = build_manifest(led, files, media, bool(password) or encrypted_media,
+                              target_dir=to, samedisk=samedisk,
+                              encrypted_media=bool(encrypted_media),
+                              archive_name=zname)
     z, err = open_zip_for_write(zpath, password)
     if err:
         print(err)
@@ -265,7 +337,6 @@ def do_backup(led, to, media, password, encrypted_media, for_auto=False):
     w(os.path.join(led, u"_备份", MANIFEST_NAME),
       json.dumps(manifest, ensure_ascii=False, indent=2))
 
-    samedisk = same_disk(led, to)
     is_disaster = (media in DISASTER_MEDIA) and (not samedisk)
     enc_label = u"AES-256 加密" if password else (
         u"落在加密介质（家长声明）" if encrypted_media else u"未加密")
@@ -496,17 +567,23 @@ def do_auto(led):
     except Exception:
         pass
     zpath = max(zips)[1] if zips else u""
+    now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sd = same_disk(led, cfg["target"])
+    disaster_ready = bool((cfg["media"] in DISASTER_MEDIA) and (not sd))
     state = {
-        "schema": "edu-auto-backup-state/v1",
-        "last_run": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "ok": True, "zip": zpath, "target": cfg["target"], "media": cfg["media"],
+        "schema": "edu-auto-backup-state/v2",
+        "last_run": now_s,
+        "last_run_time": now_s,
+        "ok": True, "zip": zpath, "archive_name": os.path.basename(zpath) if zpath else u"",
+        "target": cfg["target"], "media": cfg["media"], "same_disk": sd,
+        "disaster_ready": disaster_ready,
         "encrypted": bool(cfg["password"]) or bool(cfg["encrypted_media"]),
         "fallback_target": cfg["fallback"], "script_version": VERSION,
     }
     w(os.path.join(led, u"_备份", AUTO_STATE), json.dumps(state, ensure_ascii=False, indent=2))
-    print(u"自动备份完成：%s｜加密=%s｜灾难恢复目标=%s" % (
+    print(u"自动备份完成：%s｜加密=%s｜介质=%s｜灾难恢复目标=%s" % (
         zpath or cfg["target"], u"是" if state["encrypted"] else u"否",
-        u"是" if cfg["media"] in DISASTER_MEDIA else u"否"))
+        cfg["media"], u"是" if disaster_ready else u"否（同盘/非异机，仅防误删）"))
     return 0
 
 
@@ -634,10 +711,71 @@ def do_weekly_verify(led, rb_path):
             probs.append(u"query 里没有本机台账路径：%s" % os.path.abspath(led))
     if job.get("enable") is False:
         probs.append(u"任务未启用（enable=false）")
+    # P0-3：不只验定时配置，还要验最近一次真的跑过、备份文件还在、介质与加密达标。
+    state_p = os.path.join(led, u"_备份", AUTO_STATE)
+    state, serr = load_json_file(state_p)
+    run_info = []
+    if serr or not state:
+        probs.append(u"自动备份状态读不到：%s；先让任务真跑一次或手工跑 --auto" % state_p)
+    else:
+        lrt = state.get("last_run_time") or state.get("last_run") or u""
+        run_info.append(u"最近一次运行：%s" % (lrt or u"（状态里没写）"))
+        if not lrt:
+            probs.append(u"自动备份状态缺 last_run_time，无法证明任务跑过")
+        else:
+            try:
+                dt_run = datetime.datetime.strptime(lrt[:19], "%Y-%m-%d %H:%M:%S")
+            except Exception:
+                try:
+                    dt_run = datetime.datetime.strptime(lrt[:16], "%Y-%m-%d %H:%M")
+                except Exception:
+                    dt_run = None
+            if dt_run is None:
+                probs.append(u"last_run_time 格式不对：%s" % lrt)
+            else:
+                age_days = (datetime.datetime.now() - dt_run).total_seconds() / 86400.0
+                run_info.append(u"距今 %.1f 天" % age_days)
+                if age_days < -0.05:
+                    probs.append(u"last_run_time 晚于当前时间：%s" % lrt)
+                elif age_days > 8.0:
+                    probs.append(u"最近一次自动备份已超过 8 天（last_run_time=%s），周任务可能没在跑" % lrt)
+        if state.get("ok") is not True:
+            probs.append(u"最近一次自动备份状态不是成功（ok=%s）" % state.get("ok"))
+        media = (state.get("media") or u"").strip()
+        run_info.append(u"备份介质：%s" % (media or u"（空）"))
+        if media not in MEDIA_TYPES:
+            probs.append(u"备份介质不合法：%s（只认 %s）" % (media or u"空", u"、".join(MEDIA_TYPES)))
+        elif media not in DISASTER_MEDIA:
+            probs.append(u"备份介质 %s 不算灾难恢复：需 removable（可移动介质）或 offsite（异机/异地）" % media)
+        enc_ok = bool(state.get("encrypted"))
+        run_info.append(u"加密：%s" % (u"是" if enc_ok else u"否"))
+        if not enc_ok:
+            probs.append(u"最近一次自动备份未加密（encrypted=false）")
+        zpath = (state.get("zip") or u"").strip()
+        if not zpath:
+            probs.append(u"自动备份状态没有记录备份文件路径（zip 为空）")
+        elif not os.path.isfile(zpath):
+            probs.append(u"最近一次备份文件不存在：%s" % zpath)
+        elif os.path.getsize(zpath) <= 0:
+            probs.append(u"最近一次备份文件是空文件：%s" % zpath)
+        else:
+            run_info.append(u"备份文件存在：是（%d 字节）" % os.path.getsize(zpath))
+        sd = state.get("same_disk")
+        if sd is None and (state.get("target") or u""):
+            sd = same_disk(led, state.get("target"))
+        if state.get("disaster_ready") is False or sd is True:
+            probs.append(u"自动备份与台账同盘（或非异盘），只能防误删，不算灾难恢复")
+        elif state.get("disaster_ready") is not True:
+            probs.append(u"自动备份状态未确认灾难恢复目标（disaster_ready 不为 true）")
+        jlrt = job.get("last_run_time") or job.get("lastRunTime") or job.get("last_run") or u""
+        if jlrt:
+            run_info.append(u"定时任务回读 last_run_time：%s" % jlrt)
     if probs:
         print(u"[每周自动备份任务核验未过]")
         for x in probs:
             print(u"  ✗ " + x)
+        if run_info:
+            print(u"  · " + u"｜".join(run_info))
         return 2
     jid = job.get("cron_job_id") or job.get("job_id") or job.get("id") or u"（读回未给）"
     plan["verified"] = True
@@ -676,6 +814,8 @@ def do_weekly_verify(led, rb_path):
     body = body.rstrip() + u"\n" + row + u"\n"
     w(sp, body)
     print(u"每周自动备份任务核验通过：%s（cron_job_id=%s）" % (WEEKLY_TITLE, jid))
+    if run_info:
+        print(u"  " + u"｜".join(run_info))
     print(u"已回写：%s 与 %s" % (WEEKLY_PLAN_JSON, u"_定时任务戳.md"))
     return 0
 
@@ -695,6 +835,8 @@ def do_rules():
         u"R10 自动备份目标优先级：学情台账/_备份配置.json → _家长向导答案.json 的 backup_target → 台账同级「<台账目录>-每周备份」（internal 同盘，只防误删，不算灾难恢复）。enabled=false 则跳过。",
         u"R11 密码只放 _备份配置.json 指向的 password_file，绝不写进定时任务 query；密码文件缺失或为空直接报错，不静默降级成不加密。",
         u"R12 定时任务 query 由 --weekly-plan 生成（含触发特征句、--auto、台账路径存在性检查、失败原文回传）；建后必须 get_cron_job 回读存 _每周自动备份回读.json，再 --weekly-verify 退出 0 才算完成。",
+        u"R13 --weekly-verify 同时核最近一次 last_run_time（8 天内）、自动备份状态 ok、备份介质（须 removable/offsite 且异盘）、加密状态、备份文件存在且非空；任一不满足退出 2。",
+        u"R14 展示分级统一走 classify_manifest：同盘只显示「防误删备份」，不写成灾难恢复；只有异盘＋灾难介质＋加密＋该包演练可恢复才算灾难恢复闭环。",
     ]:
         print(u"  " + t)
     return 0
@@ -799,6 +941,13 @@ def do_selftest():
         bad += 0 if ok7 else 1
 
         # [8] --weekly-plan + --weekly-verify 回读通过，写计划 verified 与 _定时任务戳.md
+        # 默认自动备份是同盘 internal；这里把状态改成可移动盘异盘加密的达标态来测核验通过分支
+        st8_p = os.path.join(w_led, u"_备份", AUTO_STATE)
+        st8, _se = load_json_file(st8_p)
+        if st8:
+            st8.update({"media": "removable", "same_disk": False, "disaster_ready": True,
+                        "encrypted": True})
+            w(st8_p, json.dumps(st8, ensure_ascii=False, indent=2))
         rc8a = do_weekly_plan(w_led, "2")
         plan_d, _pe = load_json_file(os.path.join(w_led, WEEKLY_PLAN_JSON))
         if plan_d:
@@ -849,10 +998,47 @@ def do_selftest():
         ok10 = rc10a == 3 and rc10b == 0
         print(u"  [10] 缺密码文件报错/关闭时跳过：%s rc=%d/%d" % (u"PASS" if ok10 else u"FAIL", rc10a, rc10b))
         bad += 0 if ok10 else 1
+
+        # [11] 同盘备份分级：只能显示防误删备份，不得写成灾难恢复
+        m11_p = os.path.join(led, u"_备份", MANIFEST_NAME)
+        m11, _e = load_json_file(m11_p)
+        c11 = classify_manifest(m11, led)
+        ok11 = (c11["same_disk"] is True and u"防误删备份" in c11["level"]
+                and u"灾难恢复" not in c11["level"] and c11["complete"] is False)
+        print(u"  [11] 同盘只标防误删、不冒充灾难恢复：%s（%s）" % (u"PASS" if ok11 else u"FAIL", c11["level"]))
+        bad += 0 if ok11 else 1
+
+        # [12] 异盘＋加密＋该包演练可恢复 → 加密异盘备份＋已完成恢复演练
+        fake12 = dict(m11)
+        fake12.update({"media": "removable", "same_disk": False, "disaster_ready": True,
+                       "encrypted": True, "archive_name": "异盘加密-演练.zip"})
+        w(os.path.join(led, u"_恢复演练.md"),
+          u"2026-12-22｜恢复演练｜来源=异盘加密-演练.zip｜清单=有｜比对 2 件｜一致 2｜不一致 0｜结论=可恢复\n")
+        c12 = classify_manifest(fake12, led)
+        ok12 = (c12["level"] == u"加密异盘备份｜已完成恢复演练" and c12["complete"] is True)
+        print(u"  [12] 四档分级与演练闭环：%s（%s）" % (u"PASS" if ok12 else u"FAIL", c12["level"]))
+        bad += 0 if ok12 else 1
+
+        # [13] 周任务核验：状态里备份文件被删 / 未加密 / 同盘 必须不过
+        st13_p = os.path.join(w_led, u"_备份", AUTO_STATE)
+        st13, _e = load_json_file(st13_p)
+        rb13 = os.path.join(w_led, u"_回读13.json")
+        if st13:
+            st13_bad = dict(st13); st13_bad["zip"] = os.path.join(tmp, u"不存在.zip")
+            w(st13_p, json.dumps(st13_bad, ensure_ascii=False, indent=2))
+            w(rb13, json.dumps({"cron_job_id": "w-test-001", "job": job_d}, ensure_ascii=False))
+            rc13 = do_weekly_verify(w_led, rb13)
+            # 恢复状态避免影响收尾
+            w(st13_p, json.dumps(st13, ensure_ascii=False, indent=2))
+        else:
+            rc13 = 0
+        ok13 = rc13 == 2
+        print(u"  [13] 备份文件被删周核验不过：%s rc=%d" % (u"PASS" if ok13 else u"FAIL", rc13))
+        bad += 0 if ok13 else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print(u"-" * 48)
-    print(u"结论：%s" % (u"全部通过（10/10）" if bad == 0 else u"有 %d 项不通过" % bad))
+    print(u"结论：%s" % (u"全部通过（13/13）" if bad == 0 else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 

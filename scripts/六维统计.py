@@ -31,7 +31,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R2"
+VERSION = "R3"
 STATS_SCHEMA = "edu-six-dim-long-stats/v1"
 STATS_FIELDS = [u"科目", u"时间窗", u"维度", u"维度得分率", u"失分贡献率",
                 u"证据覆盖率", u"未归因值", u"置信度", u"样本数", u"生成日期"]
@@ -48,7 +48,7 @@ RULES = [
     ("S03", "失分贡献率=该维失分合计÷全部失分合计（含未归因）；各维贡献率+未归因值占比=100%"),
     ("S04", "未归因值＝维度不在六维枚举或标「待复核/未归因」的失分合计，不许硬塞进某一维"),
     ("S05", "证据覆盖率=有过程证据条数÷该维判定总条数；证据覆盖率列「有/无」或 0–1/0–100 数字均可"),
-    ("S06", "置信度由脚本派生：样本<3 低(数据不足)；≥10 且覆盖率≥80% 且近30天有复核 高；其余 中"),
+    ("S06", "置信度由脚本派生：样本<3 低(数据不足)；≥10 且覆盖率≥80% 且近30天有复核 高；其余 中；最近复核日期由 --last-review 或 CSV 最近复核日期/复核日期/复测日期提供，缺失不判高"),
     ("S07", "聚合结果只增历史行、不改旧行；由脚本算，不许 AI 口算（契约 six_dim_long_stats）"),
     ("S08", "诚实边界：输入靠窗口如实落表，输入造假统计必错；脚本只管算得对，不管录得真"),
 ]
@@ -96,8 +96,10 @@ def norm_rec(row):
     full = _f(r.get(u"满分"))
     q = (r.get(u"数据质量(Q档)") or r.get(u"数据质量（Q档）") or r.get(u"Q档") or u"").strip()
     date = (r.get(u"日期") or r.get(u"复测日期") or r.get(u"录入时间") or u"").strip()[:10]
+    last_review = (r.get(u"最近复核日期") or r.get(u"复核日期") or r.get(u"复测日期") or u"").strip()[:10]
     return {"subject": r.get(u"科目") or u"未知", "dim": dim, "score": score, "full": full,
-            "q": q, "date": date, "ev": has_evidence(r.get(u"证据") or r.get(u"证据覆盖率") or u"")}
+            "q": q, "date": date, "last_review": last_review,
+            "ev": has_evidence(r.get(u"证据") or r.get(u"证据覆盖率") or u"")}
 
 
 def load_dir(ledger):
@@ -139,14 +141,29 @@ def in_window(date_s, window, today):
     return True
 
 
-def aggregate(recs, today, window=u"累计"):
-    """按科目聚合并展开六维行 + 未归因行。返回 list[dict]。每行 10 列固定（含生成日期）。"""
+def _as_date(x):
+    if isinstance(x, datetime.date) and not isinstance(x, datetime.datetime):
+        return x
+    if isinstance(x, datetime.datetime):
+        return x.date()
+    try:
+        return datetime.datetime.strptime((u"%s" % (x or u""))[:10], "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+def aggregate(recs, today, window=u"累计", last_review=None):
+    """按科目聚合并展开六维行 + 未归因行。返回 list[dict]。每行 10 列固定（含生成日期）。
+    last_review 可显式传日期；不传则取该科记录里最大的 最近复核日期/复核日期/复测日期。"""
     gen = today.strftime("%Y-%m-%d") if hasattr(today, "strftime") else u"%s" % today
     use = [r for r in recs if r.get("q") != u"Q4" and in_window(r.get("date") or u"", window, today)]
     subs = sorted(set(r["subject"] for r in use))
+    explicit_review = _as_date(last_review) if last_review else None
     out = []
     for sub in subs:
         rr = [r for r in use if r["subject"] == sub]
+        reviews = [d for d in (_as_date(r.get("last_review")) for r in rr) if d]
+        sub_review = explicit_review or (max(reviews) if reviews else None)
         total_lost = 0.0
         dim_rows = []
         unattributed = {"lost": 0.0, "n": 0, "ev": 0}
@@ -175,7 +192,7 @@ def aggregate(recs, today, window=u"累计"):
                         "失分贡献率": (u"%.1f%%" % contrib) if contrib is not None else u"无数据",
                         "证据覆盖率": (u"%.1f%%" % cov) if cov is not None else u"无数据",
                         "未归因值": None, "样本数": d["n"],
-                        "置信度": confidence(d["n"], cov, d["ev"]), "生成日期": gen,
+                        "置信度": confidence(d["n"], cov, sub_review, today), "生成日期": gen,
                         "_rate": rate, "_contrib": contrib, "_cov": cov, "_lost": d["lost"]})
         ucov = (unattributed["ev"] / unattributed["n"] * 100.0) if unattributed["n"] else None
         ucontrib = (unattributed["lost"] / total_lost * 100.0) if total_lost > 0 else None
@@ -185,24 +202,94 @@ def aggregate(recs, today, window=u"累计"):
                     "证据覆盖率": (u"%.1f%%" % ucov) if ucov is not None else u"无数据",
                     "未归因值": round(unattributed["lost"], 1),
                     "样本数": unattributed["n"],
-                    "置信度": confidence(unattributed["n"], ucov, unattributed["ev"]),
+                    "置信度": confidence(unattributed["n"], ucov, sub_review, today),
                     "生成日期": gen,
                     "_rate": None, "_contrib": ucontrib, "_cov": ucov, "_lost": unattributed["lost"]})
     return out
 
 
-def confidence(n, cov, ev):
+def confidence(n, cov, last_review=None, today=None):
+    """严格按契约：<3 低（数据不足）；≥10 且证据覆盖率≥80% 且近30天有复核 → 高；其余中。
+    last_review/today 缺失或日期解析失败 → 不能判高。"""
     if n < 3:
         return u"低（数据不足）"
-    if n >= 10 and (cov or 0) >= 80.0:
+    lr = _as_date(last_review)
+    td = _as_date(today)
+    if (n >= 10 and (cov or 0) >= 80.0 and lr is not None and td is not None
+            and 0 <= (td - lr).days <= 30):
         return u"高"
     return u"中"
 
 
-def render_md(rows, today):
+def _pct(v):
+    if v is None:
+        return None
+    t = (u"%s" % v).replace(u"％", u"%").replace(u"%", u"").strip()
+    if t in (u"", u"—", u"-", u"无数据"):
+        return None
+    try:
+        return float(t)
+    except Exception:
+        return None
+
+
+def build_focus(rows):
+    """从长期统计行自动生成各科薄弱维度、失分贡献率与下周训练重点（确定性，不靠口算）。"""
+    base = [r for r in rows if (r.get(u"时间窗") == u"累计")] or list(rows)
+    subs = sorted(set(r.get(u"科目") for r in base if r.get(u"科目")))
+    out = []
+    for sub in subs:
+        rr = [r for r in base if r.get(u"科目") == sub]
+        dim_rows = []
+        for r in rr:
+            if r.get(u"维度") in (u"未归因", u"", None):
+                continue
+            rate = _pct(r.get(u"维度得分率"))
+            contrib = _pct(r.get(u"失分贡献率"))
+            if rate is None:
+                continue
+            dim_rows.append((rate, contrib, r))
+        if not dim_rows:
+            continue
+        dim_rows.sort(key=lambda x: (x[0], -(x[1] if x[1] is not None else -1.0)))
+        weak_rate, weak_contrib, weak_r = dim_rows[0]
+        contrib_rows = [x for x in dim_rows if x[1] is not None]
+        top_rate, top_contrib, top_r = max(contrib_rows, key=lambda x: x[1]) if contrib_rows else             (weak_rate, weak_contrib, weak_r)
+        focus_txt = (u"%s先补「%s」（得分率 %s，失分贡献率 %s）：每天 1 组同类题，周五前复测 1 次"
+                     % (sub, weak_r.get(u"维度"), weak_r.get(u"维度得分率"),
+                        weak_r.get(u"失分贡献率") or u"无数据"))
+        out.append({"科目": sub, "时间窗": weak_r.get(u"时间窗") or u"累计",
+                    "薄弱维度": weak_r.get(u"维度"),
+                    "薄弱维度得分率": weak_r.get(u"维度得分率"),
+                    "薄弱维度失分贡献率": weak_r.get(u"失分贡献率") or u"无数据",
+                    "最大失分维度": top_r.get(u"维度"),
+                    "最大失分贡献率": top_r.get(u"失分贡献率") or u"无数据",
+                    "置信度": weak_r.get(u"置信度") or u"",
+                    "下周训练重点": focus_txt})
+    return out
+
+
+def render_focus(focus):
+    L = [u"", u"## 薄弱维度与下周训练重点", u""]
+    if not focus:
+        L.append(u"- 暂无可用六维记录，不硬编薄弱维度。")
+        return L
+    for f in focus:
+        L.append(u"- %s：薄弱维度「%s」（得分率 %s，失分贡献率 %s）；最大失分维度「%s」（%s）；下周重点：%s" % (
+            f["科目"], f["薄弱维度"], f["薄弱维度得分率"], f["薄弱维度失分贡献率"],
+            f["最大失分维度"], f["最大失分贡献率"], f["下周训练重点"]))
+    return L
+
+
+def render_md(rows, today, last_review=None, focus=None):
+    if focus is None:
+        focus = build_focus(rows)
     L = [u"# 六维长期统计", u"",
          u"> 生成：%s ｜ scripts/六维统计.py %s ｜ 口径：assets/五表字段契约.json six_dim_long_stats" % (
              today.strftime("%Y-%m-%d"), VERSION),
+         u"> 最近复核日期：%s（缺失或超过 30 天不能判「高」）" % (
+             last_review.strftime("%Y-%m-%d") if hasattr(last_review, "strftime") and last_review else
+             (u"%s" % last_review if last_review else u"按记录取最大值 / 未提供")),
          u"> 只能由脚本聚合；只增历史行、不改旧行。样本<3 写「数据不足」，不下结论。", u"",
          u"| 科目 | 时间窗 | 维度 | 维度得分率 | 失分贡献率 | 证据覆盖率 | 未归因值 | 样本数 | 置信度 |",
          u"|---|---|---|---|---|---|---|---|---|"]
@@ -211,6 +298,7 @@ def render_md(rows, today):
         L.append(u"| %s | %s | %s | %s | %s | %s | %s | %d | %s |" % (
             r["科目"], r["时间窗"], r["维度"], r["维度得分率"], r["失分贡献率"],
             r["证据覆盖率"], un, r["样本数"], r["置信度"]))
+    L += render_focus(focus)
     return u"\n".join(L) + u"\n"
 
 
@@ -240,10 +328,14 @@ def run_selftest():
     rows4 = aggregate([rec(u"基础识记", 0, 10, q=u"Q4")], today)
     ok4 = rows4 == []
     print(u"案例4 Q4 不进统计：%s" % (u"过" if ok4 else u"不合格")); bad += 0 if ok4 else 1
-    # 案例5 置信度：<3 低(数据不足)；≥10 且覆盖率≥80 高
-    ok5 = (confidence(2, 100.0, 2).startswith(u"低") and confidence(10, 85.0, 9) == u"高"
-           and confidence(4, 50.0, 2) == u"中")
-    print(u"案例5 置信度分档：%s" % (u"过" if ok5 else u"不合格")); bad += 0 if ok5 else 1
+    # 案例5 置信度：<3 低(数据不足)；≥10 + 覆盖率≥80% + 近30天有复核 才高
+    ok5 = (confidence(2, 100.0, today, today).startswith(u"低")
+           and confidence(10, 85.0, today - datetime.timedelta(days=10), today) == u"高"
+           and confidence(10, 85.0, today - datetime.timedelta(days=31), today) == u"中"
+           and confidence(10, 79.0, today, today) == u"中"
+           and confidence(10, 85.0, None, today) == u"中"
+           and confidence(4, 50.0, today, today) == u"中")
+    print(u"案例5 置信度严格按契约分档：%s" % (u"过" if ok5 else u"不合格")); bad += 0 if ok5 else 1
     # 案例6 证据覆盖率：2 条里 1 条有证据 → 50%
     r6 = aggregate([rec(u"概念理解", 5, 10, ev=u"有"), rec(u"概念理解", 6, 10, ev=u"无")], today)
     m6 = dict((r["维度"], r) for r in r6)
@@ -260,8 +352,25 @@ def run_selftest():
            and STATS_FIELDS == [u"科目", u"时间窗", u"维度", u"维度得分率", u"失分贡献率",
                                 u"证据覆盖率", u"未归因值", u"置信度", u"样本数", u"生成日期"])
     print(u"案例8 每行 10 列固定结构含生成日期：%s" % (u"过" if ok8 else u"不合格")); bad += 0 if ok8 else 1
+    # 案例9 最近复核日期输入：显式 --last-review 与记录复测日期都能驱动「高」
+    recs9 = [{"subject": u"数学", "dim": u"基础识记", "score": 9, "full": 10, "q": u"Q1",
+              "date": "2026-12-10", "last_review": "2026-12-15", "ev": True} for _ in range(10)]
+    rows9 = aggregate(recs9, today, u"累计", last_review=today - datetime.timedelta(days=2))
+    m9 = dict((r["维度"], r) for r in rows9)
+    rows9b = aggregate(recs9, today, u"累计", last_review=today - datetime.timedelta(days=40))
+    m9b = dict((r["维度"], r) for r in rows9b)
+    ok9 = (m9[u"基础识记"]["置信度"] == u"高" and m9b[u"基础识记"]["置信度"] == u"中")
+    print(u"案例9 最近复核日期输入驱动高低：%s" % (u"过" if ok9 else u"不合格")); bad += 0 if ok9 else 1
+    # 案例10 报告闭环：自动生成薄弱维度、失分贡献率、下周训练重点
+    focus10 = build_focus(rows)
+    ok10 = (focus10 and focus10[0].get(u"薄弱维度") == u"应用能力"
+            and focus10[0].get(u"最大失分维度") == u"应用能力"
+            and focus10[0].get(u"失分贡献率", focus10[0].get(u"最大失分贡献率")) == u"44.4%"
+            and u"应用能力" in focus10[0].get(u"下周训练重点", u"")
+            and u"失分贡献率" in render_md(rows, today) )
+    print(u"案例10 自动生成薄弱维度与下周训练重点：%s" % (u"过" if ok10 else u"不合格")); bad += 0 if ok10 else 1
     print(u"-" * 40)
-    print(u"结论：%s" % (u"全部通过（8/8）" if bad == 0 else u"有 %d 项不通过" % bad))
+    print(u"结论：%s" % (u"全部通过（10/10）" if bad == 0 else u"有 %d 项不通过" % bad))
     return 0 if bad == 0 else 2
 
 
@@ -284,6 +393,17 @@ def main():
     if window not in WINDOWS:
         print(u"--window 只认：%s" % u"、".join(WINDOWS))
         return 2
+    lr_s = arg("--last-review", u"")
+    last_review = None
+    if lr_s and lr_s is not True:
+        try:
+            last_review = datetime.datetime.strptime(lr_s[:10], "%Y-%m-%d").date()
+        except Exception:
+            print(u"--last-review 格式应为 YYYY-MM-DD")
+            return 2
+    elif lr_s is True:
+        print(u"--last-review 需要日期参数 YYYY-MM-DD")
+        return 2
     inp = arg("--input", u"")
     ledger = arg("--ledger", u"")
     if inp and inp is not True:
@@ -295,7 +415,7 @@ def main():
         return 2
     out = []
     for w in ([window] if (inp and inp is not True) else WINDOWS):
-        out += aggregate(recs, today, w)
+        out += aggregate(recs, today, w, last_review=last_review)
     if not out:
         if "--json" in sys.argv:
             print(json.dumps({"version": VERSION, "ok": False, "reason": u"数据不足",
@@ -303,16 +423,18 @@ def main():
         else:
             print(u"数据不足：没有可统计的六维记录（Q4 不计）。不硬编百分比。")
         return 3
+    focus = build_focus(out)
     if "--json" in sys.argv:
         clean = [dict((k, v) for k, v in r.items() if not k.startswith("_")) for r in out]
         print(json.dumps({"version": VERSION, "ok": True, "today": today.strftime("%Y-%m-%d"),
-                          "rows": clean}, ensure_ascii=False, sort_keys=True))
+                          "last_review": last_review.strftime("%Y-%m-%d") if last_review else u"",
+                          "rows": clean, "focus": focus}, ensure_ascii=False, sort_keys=True))
         return 0
     clean_all = [dict((k, v) for k, v in r.items() if not k.startswith("_")) for r in out]
     if ledger and ledger is not True and os.path.isdir(ledger):
         md = os.path.join(ledger, OUT_MD)
         with io.open(md, "a" if os.path.exists(md) else "w", encoding="utf-8", newline="\n") as f:
-            f.write((u"\n" if os.path.exists(md) else u"") + render_md(out, today))
+            f.write((u"\n" if os.path.exists(md) else u"") + render_md(out, today, last_review, focus))
         print(u"已写入 %s（只增历史行，不改旧行）" % md)
         jp = os.path.join(ledger, OUT_JSON)
         old_rows = []
@@ -324,11 +446,12 @@ def main():
         seen = set(tuple(r.get(f) for f in STATS_FIELDS) for r in old_rows)
         added = [r for r in clean_all if tuple(r.get(f) for f in STATS_FIELDS) not in seen]
         doc = {"schema": STATS_SCHEMA, "version": VERSION, "fields": STATS_FIELDS,
-               "rows": old_rows + added}
+               "last_review": last_review.strftime("%Y-%m-%d") if last_review else u"",
+               "focus": focus, "rows": old_rows + added}
         with io.open(jp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
         print(u"已写入 %s（固定 10 列，增 %d 行，旧行原样保留）" % (jp, len(added)))
-    print(render_md(out, today))
+    print(render_md(out, today, last_review, focus))
     return 0
 
 

@@ -26,11 +26,21 @@ VERSION: R3（R2.9.22：新增 --next 单步引导——一次只推进一步、
 import io, os, sys, json, datetime
 
 try:
+    import 备份 as _backup_mod
+except Exception:
+    _backup_mod = None
+
+try:
+    import 六维统计 as _six_mod
+except Exception:
+    _six_mod = None
+
+try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
 
-VERSION = "R3"
+VERSION = "R4"
 ANSWER_NAME = u"_家长向导答案.json"
 STATUS_NAME = u"_状态页.md"
 REPORT_NAME = u"_一页式家长报告.md"
@@ -38,6 +48,7 @@ HANDOFF_NAME = u"_升级交接报告.json"
 REAL_NAME = u"_真机验收.json"
 CARD_NAME = u"_实例身份卡.json"
 MANIFEST_GLOB = u"_备份manifest.json"
+SIX_JSON = u"六维长期统计.json"
 
 GRADES = [u"初一", u"初二", u"初三"]
 DEFAULT_CRON = {
@@ -59,6 +70,7 @@ RULES = [
     ("W06", "一页式报告只给一句话状态和最多三条家长待办，不出现绝对路径与技术编号"),
     ("W07", "R3：--next 单步引导一次只推进一件事：按机器态自动算当前第几步（完成的不再提），只给这一步的动作和做完信号"),
     ("W08", "R3：安装全程拆成可先后完成的步骤（向导→五表→定时→真机验收→备份），每步有机器可查的完成判据，不靠家长自己记"),
+    ("W09", "W4：备份按真实性分级，同盘只显示「防误删备份」，不写成灾难恢复；状态页区分普通/异盘/加密异盘/已完成恢复演练"),
 ]
 
 
@@ -188,13 +200,40 @@ def latest_backup():
         return {}
     try:
         m = json.loads(rd(best))
+        cls = (_backup_mod.classify_manifest(m, LEDGER) if _backup_mod is not None
+               else {"level": u"备份状态未知", "disaster_ready": False, "encrypted": bool(m.get("encrypted")),
+                     "same_disk": None, "drill_done": False, "complete": False})
         return {"created_at": m.get("created_at") or m.get("created"),
                 "file_count": m.get("file_count"),
                 "media": m.get("media"),
-                "encrypted": m.get("encrypted"),
-                "instance_id": m.get("instance_id")}
+                "encrypted": bool(m.get("encrypted")) or bool(m.get("encrypted_media")),
+                "encrypted_media": bool(m.get("encrypted_media")),
+                "instance_id": m.get("instance_id"),
+                "archive_name": m.get("archive_name") or u"",
+                "same_disk": cls.get("same_disk"),
+                "disaster_ready": cls.get("disaster_ready"),
+                "drill_done": cls.get("drill_done"),
+                "complete": cls.get("complete"),
+                "level": cls.get("level")}
     except Exception:
         return {}
+
+
+def backup_complete():
+    b = latest_backup()
+    return bool(b and b.get("complete"))
+
+
+def six_focus():
+    """读六维长期统计.json 的自动训练重点；缺文件返回空，不硬编。"""
+    d = load_json(SIX_JSON)
+    focus = d.get("focus") or []
+    if not focus and d.get("rows") and _six_mod is not None:
+        try:
+            focus = _six_mod.build_focus(d.get("rows") or [])
+        except Exception:
+            focus = []
+    return focus if isinstance(focus, list) else []
 
 
 def word(status):
@@ -248,11 +287,28 @@ def build_status(data):
         L.append(u"- 最近备份：%s（%s 个文件，%s，介质 %s）" %
                  (backup.get("created_at"), backup.get("file_count"), enc,
                   backup.get("media") or u"未标注"))
+        L.append(u"- 备份等级：%s" % (backup.get("level") or u"备份等级未知"))
+        L.append(u"- 恢复演练：%s" % (u"已完成（可恢复）" if backup.get("drill_done") else u"未完成"))
+        if backup.get("same_disk") is True:
+            L.append(u"- 说明：这份备份和台账在同一块盘，只能在误删后找回，请另建一份异盘加密备份")
+        elif not backup.get("complete"):
+            L.append(u"- 说明：还缺异盘加密或恢复演练，补齐后才算完整备份")
     else:
-        L.append(u"- 还没备份：建议建异盘或加密备份，照备份协议做")
+        L.append(u"- 还没备份：建议建异盘加密备份并完成一次恢复演练，照备份协议做")
     L.append(u"")
 
-    L.append(u"## 四、下一步（照着做，不用记路径）")
+    L.append(u"## 四、六维长期统计与训练重点")
+    focus = six_focus()
+    if focus:
+        for f in focus[:5]:
+            L.append(u"- %s：薄弱「%s」（得分率 %s，失分贡献率 %s）；下周训练重点：%s" % (
+                f.get(u"科目") or u"—", f.get(u"薄弱维度") or u"—",
+                f.get(u"薄弱维度得分率") or u"—", f.get(u"薄弱维度失分贡献率") or u"—",
+                f.get(u"下周训练重点") or u"—"))
+    else:
+        L.append(u"- 暂无六维长期统计（完整校考卷或月检后自动生成）")
+    L.append(u"")
+    L.append(u"## 五、下一步（照着做，不用记路径）")
     todos = collect_todos(handoff, data)
     if todos:
         for i, t in enumerate(todos, 1):
@@ -267,7 +323,7 @@ def collect_todos(handoff, data, has_backup=None):
     """把核对报告里的阻断/待回读翻译成家长动作句。
     has_backup 默认真实检测；自测时显式传入，避免依赖文件系统。"""
     if has_backup is None:
-        has_backup = bool(latest_backup())
+        has_backup = backup_complete()
     out = []
     checks = handoff.get("checks", {})
     if checks.get("cron_queries", {}).get("status") in ("pending", "fail"):
@@ -292,8 +348,8 @@ STEPS = [
      u"四条主定时 E/A/B/C 回读登记后就完成，睡前阅读可跳过"),
     ("acceptance", u"给孩子用的机器做十项真机验收（照单逐项做并贴证据）",
      u"十项全过（云实例专属项可写 N/A）产生 PASS 结论"),
-    ("backup", u"建一份异盘或加密备份（照备份协议）",
-     u"台账里出现备份 manifest 就算完成"),
+    ("backup", u"建一份异盘加密备份并完成一次恢复演练（照备份协议）",
+     u"异盘加密备份已完成该包的恢复演练（状态页显示已完成恢复演练）"),
 ]
 
 
@@ -324,7 +380,7 @@ def state_from_machine():
                                                           (u"学习记录", u"错题", u"周月检", u"校考", u"教材")),
         "cron_done": all(r.get(k) for k in ("E", "A", "B", "C")),
         "acceptance_pass": bool(items) and n_ok >= len(items),
-        "has_backup": bool(latest_backup()),
+        "has_backup": backup_complete(),
     }
 
 
@@ -359,6 +415,11 @@ def build_report(data):
     L.append(u"")
     L.append(u"## 系统状态")
     L.append(state_line)
+    focus = six_focus()
+    if focus:
+        L.append(u"")
+        L.append(u"下周训练重点：%s" % u"；".join(
+            (f.get(u"下周训练重点") or u"").strip() for f in focus[:3] if f.get(u"下周训练重点")))
     L.append(u"")
     L.append(u"## 需要您做的（最多三条）")
     todos = collect_todos(handoff, data)
@@ -415,7 +476,57 @@ def run_selftest():
            and n_all is None and u"完成" in t_all and u"这一步只做这一件事" in txt1
            and u"五张飞书表" in txt1 and u"五条定时" not in txt1)
     print(u"案例5 单步引导一次只推进一步：%s" % (u"过" if ok5 else u"不合格"))
-    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
+
+    # 案例6/7：备份真实性分级展示（同盘只标防误删；异盘加密+演练才完整）
+    import tempfile, shutil
+    global LEDGER
+    old_ledger = LEDGER
+    tmpd = tempfile.mkdtemp(prefix="edu_wiz_bk_")
+    try:
+        os.makedirs(os.path.join(tmpd, u"_备份"))
+        LEDGER = tmpd
+
+        def put_manifest(m, drill=False):
+            wr(os.path.join(tmpd, u"_备份", MANIFEST_GLOB), json.dumps(m, ensure_ascii=False))
+            dp = os.path.join(tmpd, u"_恢复演练.md")
+            if drill:
+                wr(dp, u"2026-12-22｜恢复演练｜来源=%s｜清单=有｜比对 1 件｜一致 1｜不一致 0｜结论=可恢复\n"
+                   % m.get("archive_name"))
+            elif os.path.exists(dp):
+                os.remove(dp)
+
+        put_manifest({"created_at": "2026-12-22 10:00:00", "file_count": 3,
+                      "media": "internal", "same_disk": True, "encrypted": False,
+                      "encrypted_media": False, "disaster_ready": False,
+                      "archive_name": u"同盘.zip", "files": []})
+        md6 = build_status(d)
+        ok6 = (u"防误删备份" in md6 and u"灾难恢复" not in md6 and backup_complete() is False)
+        print(u"案例6 同盘备份状态页只标防误删：%s" % (u"过" if ok6 else u"不合格"))
+
+        put_manifest({"created_at": "2026-12-22 10:00:00", "file_count": 3,
+                      "media": "removable", "same_disk": False, "encrypted": True,
+                      "encrypted_media": False, "disaster_ready": True,
+                      "archive_name": u"异盘加密.zip", "files": []}, drill=True)
+        md7 = build_status(d)
+        ok7 = (u"加密异盘备份" in md7 and u"已完成恢复演练" in md7 and backup_complete() is True)
+        print(u"案例7 异盘加密且演练完成状态页闭环：%s" % (u"过" if ok7 else u"不合格"))
+
+        wr(os.path.join(tmpd, SIX_JSON), json.dumps({
+            "schema": "edu-six-dim-long-stats/v1", "focus": [{
+                "科目": u"数学", "时间窗": u"累计", "薄弱维度": u"应用能力",
+                "薄弱维度得分率": u"60.0%", "薄弱维度失分贡献率": u"44.4%",
+                "最大失分维度": u"应用能力", "最大失分贡献率": u"44.4%", "置信度": u"中",
+                "下周训练重点": u"数学先补「应用能力」（得分率 60.0%，失分贡献率 44.4%）：每天 1 组同类题"}],
+            "rows": []}, ensure_ascii=False))
+        md8 = build_status(d)
+        rp8 = build_report(d)
+        ok8 = (u"六维长期统计与训练重点" in md8 and u"应用能力" in md8 and u"44.4%" in md8
+               and u"下周训练重点" in rp8 and u"应用能力" in rp8)
+        print(u"案例8 六维统计接入家长看板与一页式报告：%s" % (u"过" if ok8 else u"不合格"))
+    finally:
+        LEDGER = old_ledger
+        shutil.rmtree(tmpd, ignore_errors=True)
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8) else 1
 
 
 def main():
