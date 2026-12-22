@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R43（R2.9.34，2026-12-22；五科 V2.1 学科方法外挂包与 95 条方法入库校验）
+VERSION: R44（R2.9.35，2026-12-22；五科外挂包＋语文答题模板库 108 条校验）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R43"
+VERSION = "R44"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1377,6 +1377,15 @@ for _pid56, _sub56 in _PACK56:
                os.path.join("references", u"%s科学提分内容包.md" % _sub56),
                os.path.join("scripts", u"方法库.py"),
                _log56]
+    if _pid56 == u"chinese-methods":
+        _need56 += [os.path.join("assets", u"语文答题模板-裁定与采分点补全-v3.xlsx"),
+                    os.path.join("assets", u"语文答题模板.json"),
+                    os.path.join("assets", u"答题模板源数据", u"_data_1.json"),
+                    os.path.join("assets", u"答题模板源数据", u"_data_2.json"),
+                    os.path.join("assets", u"答题模板源数据", u"_data_3.json"),
+                    os.path.join("assets", u"答题模板源数据", u"_data_4.json"),
+                    os.path.join("scripts", u"答题模板库.py"),
+                    os.path.join("scripts", u"构建语文答题模板.py")]
     if _pid56 == u"math-models":
         _need56 += [os.path.join("assets", u"模型卡库模板.csv"),
                     os.path.join("assets", u"基线测评批次模板.csv"),
@@ -1406,6 +1415,27 @@ for _pid56, _sub56 in _PACK56:
                 _m56.append(u"%s methods_count 不是 19" % _pid56)
         except Exception as _e56:
             _m56.append(u"%s pack.json 读取失败：%s" % (_pid56, _e56))
+    if _pid56 == u"chinese-methods":
+        for _arg56, _kw56 in (([_sp56.replace(u"方法库.py", u"答题模板库.py"), "--selftest"], u"全部通过（6/6）"),
+                              ([_sp56.replace(u"方法库.py", u"答题模板库.py"), "--check"], u"校验通过"),
+                              ([_sp56.replace(u"方法库.py", u"答题模板库.py"), "--rules"], u"R01")):
+            if not os.path.exists(_arg56[0]):
+                _m56.append(u"语文答题模板库脚本缺失")
+            else:
+                _r56 = subprocess.run([sys.executable] + _arg56, capture_output=True,
+                                      text=True, encoding="utf-8", errors="replace", timeout=300)
+                if _r56.returncode != 0 or _kw56 not in (_r56.stdout or u""):
+                    _m56.append(u"语文答题模板库 %s 未过（退码 %d）" % (_arg56[-1], _r56.returncode))
+        _pj56c = os.path.join(_pk56, "pack.json")
+        if os.path.exists(_pj56c):
+            try:
+                _jd56c = json.load(open(_pj56c, encoding="utf-8"))
+                if int(_jd56c.get("answer_templates_count", 0)) != 108:
+                    _m56.append(u"语文 pack.json answer_templates_count 不是 108")
+                if int(_jd56c.get("answer_templates_usable", 0)) != 103:
+                    _m56.append(u"语文 pack.json answer_templates_usable 不是 103")
+            except Exception as _e56c:
+                _m56.append(u"语文 pack.json 读取失败：%s" % _e56c)
     if _pid56 == u"math-models":
         for _sc, _kw in ((u"模型库.py", u"全部通过（6/6）"), (u"基线诊断.py", u"全部通过（5/5）")):
             _sp56 = os.path.join(_pk56, "scripts", _sc)
@@ -1430,8 +1460,8 @@ if u"63. **学科方法外挂包" not in _sk56 or not all((u"packs/%s/PACK.md" %
     _m56.append(u"SKILL 缺第 63 条或五科外挂包路由")
 if not os.path.exists(os.path.join(ROOT, "assets", u"学科外挂包-规则筛选清单.md")):
     _m56.append(u"缺 assets/学科外挂包-规则筛选清单.md")
-add(u"㊿·g", u"R2.9.34 五科 V2.1 学科方法外挂包（第63条）", not _m56,
-    u"五科外挂包各 11 件齐、方法库 6/6×5、数学模型库 6/6 与基线诊断 5/5、95 条方法过校验、SKILL 第63条与五科路由在" if not _m56
+add(u"㊿·g", u"R2.9.35 五科 V2.1 外挂包＋语文答题模板库（第63条）", not _m56,
+    u"五科外挂包齐、方法库 6/6×5、数学模型库 6/6 与基线诊断 5/5、95 条方法过校验、语文答题模板 108 条（103 可直接套＋5 非模板）与答题模板库 6/6、SKILL 第63条与语文模板路由在" if not _m56
     else u"；".join(_m56[:3]))
 
 # ---------- ㊿·h R2.9.24 升级默认不写学情台账（--fill-progress 显式开关） ----------

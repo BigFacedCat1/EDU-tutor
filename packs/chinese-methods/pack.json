@@ -2,17 +2,19 @@
   "schema": "edu-tutor-pack/v1",
   "pack_id": "chinese-methods",
   "name": "语文 · 科学提分学习法与解题法（外挂包）",
-  "version": "P1.0",
+  "version": "P1.1",
   "pack_script_version": "R1",
-  "min_kernel": "R2.9.34",
+  "min_kernel": "R2.9.35",
   "subjects": [
     "语文"
   ],
-  "source_package": "各学科科学提分法 V2.1（2026-12-22）· 01_语文内容包",
+  "source_package": "各学科科学提分法 V2.1（2026-12-22）· 01_语文内容包 ＋ 初中语文答题模板 v3（2026-12-18）",
   "methods_count": 19,
   "entry": "PACK.md",
   "scripts": [
-    "scripts/方法库.py"
+    "scripts/方法库.py",
+    "scripts/答题模板库.py",
+    "scripts/构建语文答题模板.py"
   ],
   "assets": [
     "assets/内容包数据.json",
@@ -20,10 +22,19 @@
     "assets/验证台账.csv",
     "assets/教辅自媒体方法溯源与采纳表.csv",
     "assets/学科方法选择规则.json",
-    "assets/方法掌握度模板.csv"
+    "assets/方法掌握度模板.csv",
+    "assets/语文答题模板-裁定与采分点补全-v3.xlsx",
+    "assets/语文答题模板.json",
+    "assets/答题模板源数据/_data_1.json",
+    "assets/答题模板源数据/_data_2.json",
+    "assets/答题模板源数据/_data_3.json",
+    "assets/答题模板源数据/_data_4.json"
   ],
   "data_dirs": [
     "学情台账/学科方法/语文"
   ],
-  "notes": "可选外挂包：内核不装学科知识；未装/未启用时内核照常运行。数据源为各学科科学提分法 V2.1 独立内容包。"
+  "notes": "可选外挂包：内核不装学科知识；未装/未启用时内核照常运行。19 条 V2.1 学习法/解题法＋108 条答题模板（103 可直接套、5 非模板）。",
+  "answer_templates_count": 108,
+  "answer_templates_usable": 103,
+  "answer_templates_nontemplate": 5
 }
