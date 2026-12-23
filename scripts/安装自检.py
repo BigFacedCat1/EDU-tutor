@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R44（R2.9.35，2026-12-22；五科外挂包＋语文答题模板库 108 条校验）
+VERSION: R45（R2.9.36，2026-12-23；六窗开窗口令逐字一致校验）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R44"
+VERSION = "R45"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1538,6 +1538,43 @@ if os.path.exists(_ar58) and (u"学生配置.json" not in rd(_ar58) or u"知识�
 add(u"㊿·i", u"R2.9.33 产品化加固（学生配置/诊断/每日计划/图谱/评测/平台适配）", not _m58,
     u"6 个新脚本与 7 个资产齐、自测全过、规则可用、安装编排已纳入新模板" if not _m58
     else u"；".join(_m58[:3]))
+
+# ---------- ㊿·j 六窗开窗口令逐字一致（R2.9.36） ----------
+_m59 = []
+_win_cmds = [
+    u"用 edu-tutor，大脸猫·今日学习", u"用 edu-tutor，大脸猫·课堂答疑",
+    u"用 edu-tutor，大脸猫·晚间日检", u"用 edu-tutor，大脸猫·周月检",
+    u"用 edu-tutor，大脸猫·校考分析", u"用 edu-tutor，大脸猫·系统",
+]
+_talk = rd(os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md"))
+_inst_doc = rd(os.path.join(ROOT, u"安装与升级指令.md"))
+_up_src = rd(os.path.join(ROOT, "scripts", u"覆盖升级.py"))
+for _c in _win_cmds:
+    if _c not in _talk:
+        _m59.append(u"话术缺完整触发句：%s" % _c)
+    if _c not in _inst_doc:
+        _m59.append(u"安装与升级指令缺完整触发句：%s" % _c)
+    if _c not in _up_src:
+        _m59.append(u"覆盖升级.py 未输出完整触发句：%s" % _c)
+_old_prefix = u"家教" + u"·"
+for _fn in ["SKILL.md", u"安装与升级指令.md", "README.md", u"assets/启动口令与定时任务话术.md"]:
+    _txt = rd(os.path.join(ROOT, _fn))
+    if _old_prefix in _txt:
+        _m59.append(u"%s 仍有 R2.9.26 前旧品牌前缀" % _fn)
+for _fn in ["SKILL.md", u"安装与升级指令.md", "README.md", u"assets/启动口令与定时任务话术.md", u"scripts/覆盖升级.py"]:
+    _txt = rd(os.path.join(ROOT, _fn))
+    if u"用 edu-tutor 开课堂答疑" in _txt:
+        _m59.append(u"%s 仍有旧验证口令「用 edu-tutor 开课堂答疑」" % _fn)
+if u"六句开窗口令（唯一合法写法；逐字复制，六句都要发）" not in _up_src:
+    _m59.append(u"覆盖升级.py 交接单仍不是「六句开窗口令」逐字段")
+_rpt = rd(os.path.join(ROOT, "assets", u"升级回执模板.md"))
+if (u"交接单第三节六句" not in _rpt) or (u"逐字复制" not in _rpt):
+    _m59.append(u"升级回执模板缺「开窗口令逐字复制交接单第三节六句」硬规矩")
+if u'for cmd, win in [(u"大脸猫·今日学习", u"今日学习")' in _up_src:
+    _m59.append(u"覆盖升级.py 仍在输出裸口令六段")
+add(u"㊿·j", u"R2.9.36 六窗开窗口令逐字一致（完整前缀/新品牌/禁改写）", not _m59,
+    u"六句完整触发句在话术、安装指令、升级交接单三处逐字一致；无旧名与旧验证口令" if not _m59
+    else u"；".join(_m59[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:
