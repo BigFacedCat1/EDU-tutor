@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装编排（installer / orchestrator）
-VERSION: R11（R2.9.37：S7 待建提示只给每周自动备份固定口令，后台细节不上用户看板）；
+VERSION: R12（R2.9.39：S7 待建提示的窗口名改用系统规则窗官方全名「大脸猫学习工具」，不再把口令词当窗名）；
+R11（R2.9.37：S7 待建提示只给每周自动备份固定口令，后台细节不上用户看板）；
 R10（R2.9.33：包外新增 学生配置.json 与 知识图谱.csv 并随安装一次建齐）；
 R9（R2.9.30，2026-12-21；第 40 条：包外新增 _复测排期表.md 并随安装一次建齐）；
 R7（R2.9.20，2026-12-17；第 7 条加固：Linux 子步骤统一透传 --inst，主流程与 --check-deploy 同一守卫）；
@@ -32,7 +33,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R11"
+VERSION = "R12"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LAST_OUT = [u""]   # 上一次子脚本的完整 stdout，供「退码之外的文本复核」使用
@@ -418,7 +419,7 @@ def s7_weekly():
         return False, u"任务计划读不了：%s" % e
     if plan.get("verified") is True:
         return True, u"每周自动备份任务已建并回读核验（%s）" % (plan.get("cron_job_id") or u"ID 未记")
-    return False, (u"每周自动备份待建：请让家长在「大脸猫·系统」窗口发固定口令「%s」（只认这一句，别改字）；"
+    return False, (u"每周自动备份待建：请让家长在「大脸猫学习工具」窗口（系统规则窗）发固定口令「%s」（只认这一句，别改字）；"
                    u"系统规则窗后台建 W 并回读，核验通过后重跑安装编排完成 S7" % WEEKLY_FIXED_CMD)
 
 
@@ -493,7 +494,7 @@ def do_rules():
         u"R11 实例身份卡随包外文件一次建齐：实例 ID 唯一且不许改，路径不符即阻断写入。",
         u"R12 技能目录默认按脚本位置推导（ROOT），不依赖 USERPROFILE；Linux 必须显式 --inst/--ledger，"
         u"禁止静默猜 Windows 路径，--check-deploy 出最小部署核对。",
-        u"R14 每周自动备份固定口令（R2.9.37）：S7 待建时只提示家长在「大脸猫·系统」窗口发固定口令「%s」，只认这一句；口令单、回读文件、verify 命令不显示在用户看板；" % WEEKLY_FIXED_CMD,
+        u"R14 每周自动备份固定口令（R2.9.37）：S7 待建时只提示家长在「大脸猫学习工具」窗口（系统规则窗）发固定口令「%s」，只认这一句；口令单、回读文件、verify 命令不显示在用户看板；" % WEEKLY_FIXED_CMD,
         u"R13 第 64 条每周学情自动备份是安装/升级的一部分（S7）：生成 _每周自动备份任务.json 与口令单；"
         u"未回读核验通过（--weekly-verify 退出 0）前 S7 判未完成，安装不许打印装完。",
     ], 1):

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R47（R2.9.38，2026-12-23；老用户升级不新建窗口、原六窗贴开窗口令即可重读校验）
+VERSION: R48（R2.9.39，2026-12-23；每周自动备份固定提醒窗口名改为官方全名「大脸猫学习工具」，校验口令词不再被当窗名）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R47"
+VERSION = "R48"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1634,6 +1634,27 @@ for _rel in ["SKILL.md", u"安装与升级指令.md", u"assets/升级指南-数�
 add(u"㊿·l", u"R2.9.38 老用户升级不新建窗口（原六窗贴开窗口令即重读）", not _m61,
     u"新装才新建六窗、老用户原六窗贴开窗口令口径已统一，未残留旧要求" if not _m61
     else u"；".join(_m61[:3]))
+
+
+# ---------- ㊿·m 备份提醒窗口名规范（R2.9.39） ----------
+_m62 = []
+_win_full = u"「大脸猫学习工具」窗口（系统规则窗）"
+_old_win = u"「大脸猫·系统」窗口"
+for _rel in ["SKILL.md", "README.md", u"安装与升级指令.md", u"assets/升级回执模板.md",
+             u"assets/启动口令与定时任务话术.md", u"scripts/覆盖升级.py", u"scripts/安装编排.py"]:
+    _t = rd(os.path.join(ROOT, *(_rel.split("/") if "/" in _rel else [_rel])))
+    if _old_win in _t:
+        _m62.append(u"%s 仍把口令词当窗名：%s" % (_rel, _old_win))
+    if _win_full not in _t:
+        _m62.append(u"%s 缺官方窗口名提醒：%s" % (_rel, _win_full))
+_upline = u"按新版第 64 条建每周自动备份：请在「大脸猫学习工具」窗口（系统规则窗）发这一句（只认这一句，别改字）："
+if _upline not in _up_src:
+    _m62.append(u"覆盖升级.py WEEKLY_USER_LINE 未使用官方窗口名")
+if _wfix not in _up_src or _wfix not in _talk2:
+    _m62.append(u"固定口令被改动")
+add(u"㊿·m", u"R2.9.39 备份提醒窗口名规范（官方全名大脸猫学习工具，口令词不当窗名）", not _m62,
+    u"备份提醒窗口名统一为「大脸猫学习工具」窗口（系统规则窗），活跃文档无「大脸猫·系统」窗口写法，固定口令不变" if not _m62
+    else u"；".join(_m62[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:
