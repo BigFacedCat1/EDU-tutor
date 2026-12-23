@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R46（R2.9.37，2026-12-23；每周自动备份固定口令与用户看板隐藏后台细节校验）
+VERSION: R47（R2.9.38，2026-12-23；老用户升级不新建窗口、原六窗贴开窗口令即可重读校验）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R46"
+VERSION = "R47"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1609,6 +1609,31 @@ if u"给用户的固定口令与固定提醒" not in _skill2 or u"只认这一�
 add(u"㊿·k", u"R2.9.37 每周自动备份固定口令（只认一句/用户面不露后台）", not _m60,
     u"固定口令在多处逐字一致；升级交接单用户面只保留固定提醒，不含后台文件或命令" if not _m60
     else u"；".join(_m60[:3]))
+
+# ---------- ㊿·l 老用户升级不新建窗口（R2.9.38） ----------
+_m61 = []
+_need_old = [
+    ("SKILL.md", u"老用户升级不重建窗口"),
+    ("SKILL.md", u"新用户首次安装"),
+    (u"安装与升级指令.md", u"老用户升级不新建窗口"),
+    (u"assets/升级指南-数据不丢.md", u"老用户升级不用新建窗口"),
+    (u"assets/升级回执模板.md", u"老用户升级不新建窗口"),
+    (u"assets/启动口令与定时任务话术.md", u"老用户升级不新建窗口"),
+    (u"README.md", u"旧会话不用重开、不用新建窗口"),
+    (u"scripts/覆盖升级.py", u"老用户升级不用新建窗口"),
+]
+for _rel, _txt in _need_old:
+    _t = rd(os.path.join(ROOT, *(_rel.split("/") if "/" in _rel else [_rel])))
+    if _txt not in _t:
+        _m61.append(u"%s 缺口径：%s" % (_rel, _txt))
+for _rel in ["SKILL.md", u"安装与升级指令.md", u"assets/升级指南-数据不丢.md", u"README.md", u"assets/升级回执模板.md"]:
+    _t = rd(os.path.join(ROOT, *(_rel.split("/") if "/" in _rel else [_rel])))
+    for _bad in [u"已经开着的旧会话不会重读", u"要么新开一个", u"需新开一个或贴切换头"]:
+        if _bad in _t:
+            _m61.append(u"%s 仍要求旧会话新开/贴切换头：%s" % (_rel, _bad))
+add(u"㊿·l", u"R2.9.38 老用户升级不新建窗口（原六窗贴开窗口令即重读）", not _m61,
+    u"新装才新建六窗、老用户原六窗贴开窗口令口径已统一，未残留旧要求" if not _m61
+    else u"；".join(_m61[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:
