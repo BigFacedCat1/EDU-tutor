@@ -1,0 +1,3423 @@
+{
+  "schema": "edu-state-model/v1",
+  "version": "1.1.0",
+  "title": "R3 智能体状态模型 V1 契约",
+  "baseline": "R2.9.39",
+  "description": "R3 状态库的唯一机读契约。运行时权威源为本地 CSV/JSON（D1）；本契约描述 V1 快照与运行态实体的字段、主键、枚举、关系与字段级读写属主。校验器按本文件执行，不在代码里另写实体表。",
+  "conventions": {
+    "date": "YYYY-MM-DD",
+    "datetime": "YYYY-MM-DD HH:MM:SS（本地时间 UTC+08:00）",
+    "id_case": "主键统一大写前缀 + 连字符；record_id 前缀 HL(答疑)/RJ(日检)/ZY(周检/作业)/XK(校考/预)",
+    "append_only": [
+      "event_log",
+      "audit_record"
+    ],
+    "soft_fk": "标注 relation.kind=soft 的关联为业务语义引用，不强制外键存在，校验只做格式检查",
+    "derived_fields": "名称以 derived. 开头或 derived=true 的字段由迁移器/查询器计算，不可由 Agent 直接写入",
+    "writers": "字段可带 writers（可写角色列表）；未带时以 owner 为准；派生字段不可写"
+  },
+  "enums": {
+    "subject_code": [
+      "CHN",
+      "MAT",
+      "ENG",
+      "POL",
+      "HIS",
+      "GEO",
+      "BIO",
+      "PHY",
+      "CHE"
+    ],
+    "stage": [
+      "小学",
+      "初中",
+      "高中"
+    ],
+    "term": [
+      "上学期",
+      "下学期",
+      "暑假",
+      "寒假"
+    ],
+    "exam_mode": [
+      "中考",
+      "高考",
+      "日常",
+      "其他"
+    ],
+    "homework_pressure": [
+      "低",
+      "中",
+      "高"
+    ],
+    "book": [
+      "S",
+      "D"
+    ],
+    "dimension": [
+      "基础识记",
+      "概念理解",
+      "应用能力",
+      "综合运用",
+      "词汇概念",
+      "其他"
+    ],
+    "source": [
+      "日检",
+      "答疑",
+      "周检",
+      "月检",
+      "校",
+      "预",
+      "作业",
+      "其他"
+    ],
+    "error_cause": [
+      "审题",
+      "计算",
+      "计算失误",
+      "概念理解",
+      "概念混淆",
+      "注意力",
+      "词汇概念",
+      "记忆遗忘",
+      "方法不当",
+      "其他"
+    ],
+    "mastery_status": [
+      "未开始",
+      "短期通过",
+      "当堂通过",
+      "24小时独立通过",
+      "7天变式通过",
+      "稳定",
+      "观察稳定",
+      "已退出"
+    ],
+    "q_grade": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5"
+    ],
+    "exam_nature": [
+      "真",
+      "预测",
+      "小测验",
+      "作业",
+      "模考",
+      "其他"
+    ],
+    "class_label": [
+      "A",
+      "B",
+      "C"
+    ],
+    "round_type": [
+      "24h",
+      "7天变式",
+      "15–30天综合",
+      "当堂确认",
+      "周检抽检",
+      "月检抽检"
+    ],
+    "slot_class": [
+      "保底",
+      "积压",
+      "超期",
+      "7天变式",
+      "B组",
+      "周检",
+      "月检",
+      "C周检"
+    ],
+    "recheck_state": [
+      "待排",
+      "已排",
+      "已入队",
+      "已完成",
+      "已顺延",
+      "已跳过",
+      "已作废"
+    ],
+    "recheck_result": [
+      "通过",
+      "未通过",
+      "部分通过",
+      "未作答",
+      "不适用"
+    ],
+    "priority": [
+      "高",
+      "中",
+      "低"
+    ],
+    "handoff_status": [
+      "待认领",
+      "已认领",
+      "已完成",
+      "已作废"
+    ],
+    "trigger_type": [
+      "A越界指路",
+      "B半成品交接",
+      "C新数据待消费",
+      "D到期待执行"
+    ],
+    "exam_type": [
+      "月考",
+      "期中",
+      "期末",
+      "周测",
+      "模拟",
+      "校考",
+      "其他"
+    ],
+    "volume": [
+      "上册",
+      "下册",
+      "全一册"
+    ],
+    "session_status": [
+      "进行中",
+      "已完成",
+      "已中止"
+    ],
+    "session_trigger": [
+      "定时",
+      "用户",
+      "转交",
+      "复测到期",
+      "手动"
+    ],
+    "plan_status": [
+      "草稿",
+      "已发布",
+      "已归档"
+    ],
+    "event_type": [
+      "出题",
+      "复测",
+      "状态迁移",
+      "写入",
+      "转交",
+      "调度",
+      "告警",
+      "人工操作",
+      "影子对拍",
+      "其他"
+    ],
+    "severity": [
+      "info",
+      "warn",
+      "error"
+    ],
+    "event_source": [
+      "网关",
+      "脚本",
+      "人工",
+      "迁移"
+    ],
+    "roles": [
+      "ORCH",
+      "AG-INDEX",
+      "AG-QA",
+      "AG-DAILY",
+      "AG-WEEKLY",
+      "AG-EXAM",
+      "AG-RULE",
+      "SCHED",
+      "GW",
+      "PARENT",
+      "STUDENT"
+    ]
+  },
+  "entities": {
+    "student_profile": {
+      "title": "学生档案",
+      "primary_key": "student_id",
+      "storage": "台账/学生配置.json + _实例身份卡.json（快照副本）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "PARENT",
+        "GW",
+        "AG-RULE"
+      ],
+      "fields": [
+        {
+          "name": "student_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^EDU-[0-9a-f]{8}$",
+          "owner": "GW",
+          "desc": "实例 ID，来自 _实例身份卡.instance_id，不存真实姓名",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "nickname",
+          "type": "string",
+          "required": true,
+          "owner": "PARENT",
+          "desc": "称呼（脱敏昵称）",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "stage",
+          "type": "enum",
+          "required": true,
+          "enum": "stage",
+          "owner": "PARENT",
+          "desc": "学段",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "grade",
+          "type": "string",
+          "required": true,
+          "owner": "PARENT",
+          "desc": "年级",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "term",
+          "type": "enum",
+          "required": true,
+          "enum": "term",
+          "owner": "PARENT",
+          "desc": "学期",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "owner": "PARENT",
+          "desc": "地区（中考政策口径）",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "textbook_version",
+          "type": "string",
+          "owner": "PARENT",
+          "desc": "教材版本",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "exam_mode",
+          "type": "enum",
+          "required": true,
+          "enum": "exam_mode",
+          "owner": "PARENT",
+          "desc": "升学口径",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "subject_codes",
+          "type": "enum[]",
+          "required": true,
+          "enum": "subject_code",
+          "owner": "PARENT",
+          "desc": "在读科目码列表",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "weekly_available_hours",
+          "type": "number",
+          "required": true,
+          "owner": "PARENT",
+          "desc": "每周可用学习小时数",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "homework_pressure",
+          "type": "enum",
+          "required": true,
+          "enum": "homework_pressure",
+          "owner": "PARENT",
+          "desc": "学校作业压力",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "base_level",
+          "type": "string",
+          "owner": "PARENT",
+          "desc": "当前水平描述",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "target_level",
+          "type": "string",
+          "owner": "PARENT",
+          "desc": "目标水平描述",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "weak_subjects",
+          "type": "enum[]",
+          "enum": "subject_code",
+          "owner": "PARENT",
+          "desc": "薄弱科目码",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "parent_support",
+          "type": "string",
+          "owner": "PARENT",
+          "desc": "家长可提供的支持",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "daily_fields",
+          "type": "object",
+          "owner": "PARENT",
+          "desc": "日检相关扩展字段（不固定 schema）",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "stage_fields",
+          "type": "object",
+          "owner": "PARENT",
+          "desc": "学段相关扩展字段",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "exam_fields",
+          "type": "object",
+          "owner": "PARENT",
+          "desc": "考试相关扩展字段",
+          "writers": [
+            "PARENT",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "subject": {
+      "title": "科目",
+      "primary_key": "subject_code",
+      "storage": "契约内静态实体（快照副本）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "AG-RULE"
+      ],
+      "fields": [
+        {
+          "name": "subject_code",
+          "type": "enum",
+          "required": true,
+          "enum": "subject_code",
+          "owner": "AG-RULE",
+          "desc": "科目码",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "owner": "AG-RULE",
+          "desc": "中文科目名",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "is_major",
+          "type": "boolean",
+          "required": true,
+          "owner": "AG-RULE",
+          "desc": "是否主科（语数英，及初中后阶段的物理/化学）",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "sort_order",
+          "type": "integer",
+          "required": true,
+          "owner": "AG-RULE",
+          "desc": "展示顺序",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        }
+      ]
+    },
+    "knowledge_point": {
+      "title": "知识点",
+      "primary_key": "kp_id",
+      "storage": "台账/知识图谱.csv（快照副本）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "AG-DAILY",
+        "AG-INDEX",
+        "AG-RULE"
+      ],
+      "fields": [
+        {
+          "name": "kp_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^KP-[A-Z]{3}-[0-9]{4}$",
+          "owner": "AG-RULE",
+          "desc": "知识点 ID：KP-<科目码>-四位流水",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "subject_code",
+          "type": "enum",
+          "required": true,
+          "enum": "subject_code",
+          "owner": "AG-RULE",
+          "desc": "所属科目",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "chapter",
+          "type": "string",
+          "required": true,
+          "owner": "AG-RULE",
+          "desc": "章节",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "owner": "AG-RULE",
+          "desc": "知识点名称",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "prerequisite_ids",
+          "type": "string[]",
+          "owner": "AG-RULE",
+          "desc": "前置知识点 kp_id 列表",
+          "writers": [
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "common_error_causes",
+          "type": "string[]",
+          "owner": "AG-QA",
+          "desc": "常见错因",
+          "writers": [
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "mastery_status",
+          "type": "enum",
+          "required": true,
+          "enum": "mastery_status",
+          "owner": "AG-DAILY",
+          "desc": "掌握状态",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "review_refs",
+          "type": "string[]",
+          "owner": "AG-DAILY",
+          "desc": "复测记录编号引用",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "last_reviewed_at",
+          "type": "date",
+          "owner": "AG-DAILY",
+          "desc": "最近复核日期",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "evidence_refs",
+          "type": "string[]",
+          "owner": "AG-DAILY",
+          "desc": "掌握证据记录编号",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "error_item": {
+      "title": "错题",
+      "primary_key": "record_id",
+      "storage": "台账/S卷-学期/错题库-S.csv 与 D卷-假期/错题库-D.csv（17 列不增不减；快照副本）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM"
+      ],
+      "fields": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}$",
+          "owner": "AG-INDEX",
+          "desc": "记录编号（第1列）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "subject",
+          "type": "enum",
+          "required": true,
+          "enum": "subject_code",
+          "owner": "AG-INDEX",
+          "desc": "科目（第2列，存科目码）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "dimension",
+          "type": "enum",
+          "enum": "dimension",
+          "owner": "AG-QA",
+          "desc": "维度（第3列）",
+          "writers": [
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "source",
+          "type": "enum",
+          "required": true,
+          "enum": "source",
+          "owner": "AG-INDEX",
+          "desc": "来源（第4列）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "required": true,
+          "owner": "AG-INDEX",
+          "desc": "具体出处（第5列）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "textbook_location",
+          "type": "string",
+          "owner": "AG-DAILY",
+          "desc": "教材定位（第6列）",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "page",
+          "type": "string",
+          "owner": "AG-DAILY",
+          "desc": "页码（第7列）",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "textbook_anchor",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "教材锚点（第8列）：册次｜版本｜版次｜偏移",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "error_cause",
+          "type": "enum",
+          "enum": "error_cause",
+          "owner": "AG-QA",
+          "desc": "错因类别（第9列）",
+          "writers": [
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "error_summary",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "错因摘要（第10列）",
+          "writers": [
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "mastery_status",
+          "type": "enum",
+          "enum": "mastery_status",
+          "owner": "AG-DAILY",
+          "desc": "掌握状态（第11列）",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "deep_trace_tags",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "关联深度追踪（第12列，含分流/组/补填/排期等标签原文）",
+          "writers": [
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "q_grade",
+          "type": "enum",
+          "enum": "q_grade",
+          "owner": "AG-EXAM",
+          "desc": "数据状态 Q 档（第13列）",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "exam_nature",
+          "type": "enum",
+          "enum": "exam_nature",
+          "owner": "AG-EXAM",
+          "desc": "数据可信度/考试性质（第14列）",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "entered_at",
+          "type": "date",
+          "required": true,
+          "owner": "AG-INDEX",
+          "desc": "录入时间（第15列）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "GW"
+          ]
+        },
+        {
+          "name": "recheck_date",
+          "type": "date",
+          "owner": "AG-DAILY",
+          "desc": "复测日期（第16列）",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "last_action_at",
+          "type": "date",
+          "owner": "AG-DAILY",
+          "desc": "最后动作日期（第17列）",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "book",
+          "type": "enum",
+          "required": true,
+          "enum": "book",
+          "owner": "GW",
+          "desc": "所属错题库：S 学期卷 / D 假期卷",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "derived.is_backlog",
+          "type": "boolean",
+          "derived": true,
+          "owner": "GW",
+          "desc": "派生：非退出且掌握状态为空/短期通过且最后动作超 7 天",
+          "writers": []
+        },
+        {
+          "name": "derived.is_overdue",
+          "type": "boolean",
+          "derived": true,
+          "owner": "GW",
+          "desc": "派生：未退出且复测日期 <= today",
+          "writers": []
+        },
+        {
+          "name": "derived.class_label",
+          "type": "enum",
+          "derived": true,
+          "enum": "class_label",
+          "owner": "GW",
+          "desc": "派生：从 deep_trace_tags 解析 分流=A/B/C",
+          "writers": []
+        },
+        {
+          "name": "derived.kp_id",
+          "type": "string",
+          "derived": true,
+          "pattern": "^KP-[A-Z]{3}-[0-9]{4}$",
+          "owner": "GW",
+          "desc": "派生：按科目+文本匹配到的知识点 ID",
+          "writers": []
+        }
+      ]
+    },
+    "deep_track": {
+      "title": "深度追踪",
+      "primary_key": "track_id",
+      "storage": "飞书表3（R2）/ 运行态 JSON（R3 P2 起）；P1 快照留空",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT"
+      ],
+      "write_roles": [
+        "AG-QA",
+        "AG-DAILY"
+      ],
+      "fields": [
+        {
+          "name": "track_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^DT-[0-9A-Za-z-]+$",
+          "owner": "AG-QA",
+          "desc": "追踪记录 ID",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "error_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}$",
+          "owner": "AG-QA",
+          "desc": "所属错题 record_id",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "question_id",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "题号/小题号",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "seq_no",
+          "type": "integer",
+          "required": true,
+          "owner": "AG-QA",
+          "desc": "同错题内序号",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "error_cause",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "错因",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "skill_tag",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "能力/技巧标签",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "half_step_prompt",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "半步提示",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "answer_chain",
+          "type": "string[]",
+          "owner": "AG-QA",
+          "desc": "正确推理链",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "correction_mode",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "纠错方式",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "mastery_signal",
+          "type": "string",
+          "owner": "AG-DAILY",
+          "desc": "掌握信号",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "teacher_note",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "讲评备注",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "owner": "AG-QA",
+          "desc": "来源引用",
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "recheck_task": {
+      "title": "复测任务",
+      "primary_key": "recheck_id",
+      "storage": "台账/_r3/recheck_tasks.json（运行态）；快照由错题复测日期+_复测排期表.md 派生",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "AG-DAILY",
+        "SCHED",
+        "GW"
+      ],
+      "fields": [
+        {
+          "name": "recheck_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^RT-(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}-(24H|W7|D30|CLS|WK|MK)$",
+          "owner": "AG-DAILY",
+          "desc": "复测任务 ID：RT-<record_id>-<轮次码>",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "error_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}$",
+          "owner": "AG-DAILY",
+          "desc": "所属错题 record_id",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "round_type",
+          "type": "enum",
+          "required": true,
+          "enum": "round_type",
+          "owner": "AG-DAILY",
+          "desc": "复测轮次类型",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "到期日，来自错题复测日期",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "scheduled_date",
+          "type": "date",
+          "owner": "SCHED",
+          "desc": "排期日，来自 _复测排期表.md 排期行",
+          "writers": [
+            "SCHED",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "slot_class",
+          "type": "enum",
+          "enum": "slot_class",
+          "owner": "SCHED",
+          "desc": "排期槽类型：保底/积压/超期/7天变式/B组/周检/月检/C周检",
+          "writers": [
+            "SCHED",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "priority",
+          "type": "enum",
+          "enum": "priority",
+          "owner": "SCHED",
+          "desc": "优先级",
+          "writers": [
+            "SCHED",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "group_id",
+          "type": "string",
+          "owner": "AG-DAILY",
+          "desc": "B 组组号",
+          "writers": [
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "state",
+          "type": "enum",
+          "required": true,
+          "enum": "recheck_state",
+          "owner": "AG-DAILY",
+          "desc": "任务状态",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "result",
+          "type": "enum",
+          "enum": "recheck_result",
+          "owner": "AG-DAILY",
+          "desc": "复测结果",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "prompt_count",
+          "type": "integer",
+          "owner": "AG-DAILY",
+          "desc": "提示次数",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "independent",
+          "type": "boolean",
+          "owner": "AG-DAILY",
+          "desc": "是否独立完成",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "defer_history",
+          "type": "array",
+          "owner": "SCHED",
+          "desc": "顺延记录 [{date, reason}]",
+          "writers": [
+            "SCHED",
+            "AG-DAILY",
+            "GW"
+          ]
+        },
+        {
+          "name": "executed_in_session",
+          "type": "string",
+          "pattern": "^LS-[0-9]{8}-[A-Z-]+-[0-9]{2}$",
+          "owner": "GW",
+          "desc": "执行该任务的会话 ID",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "executed_at",
+          "type": "datetime",
+          "owner": "AG-DAILY",
+          "desc": "执行时间",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "q_upgrade",
+          "type": "enum",
+          "enum": "q_grade",
+          "owner": "AG-DAILY",
+          "desc": "复测后 Q 档升级建议",
+          "writers": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "exam_paper": {
+      "title": "考卷",
+      "primary_key": "paper_id",
+      "storage": "飞书校考档案（R2）/ 运行态 JSON（R3 P3 起）；P1 快照留空",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT"
+      ],
+      "write_roles": [
+        "AG-EXAM"
+      ],
+      "fields": [
+        {
+          "name": "paper_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^KJ-[0-9A-Za-z]+-[一-龥]+-[一-龥]+-[0-9]+$",
+          "owner": "AG-EXAM",
+          "desc": "考卷编号：KJ-<学年学期>-<科目>-<考试名>-<序号>",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "subject_code",
+          "type": "enum",
+          "required": true,
+          "enum": "subject_code",
+          "owner": "AG-EXAM",
+          "desc": "科目",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "exam_name",
+          "type": "string",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "考试名称",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "exam_date",
+          "type": "date",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "考试日期",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "exam_type",
+          "type": "enum",
+          "required": true,
+          "enum": "exam_type",
+          "owner": "AG-EXAM",
+          "desc": "考试类型",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "full_score",
+          "type": "number",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "满分",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "my_score",
+          "type": "number",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "得分",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "class_rank",
+          "type": "integer",
+          "owner": "AG-EXAM",
+          "desc": "班级排名",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "grade_rank",
+          "type": "integer",
+          "owner": "AG-EXAM",
+          "desc": "年级排名",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "data_nature",
+          "type": "enum",
+          "enum": "exam_nature",
+          "owner": "AG-EXAM",
+          "desc": "数据性质（真/预测/作业等）",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "entered_by",
+          "type": "enum",
+          "enum": "roles",
+          "owner": "GW",
+          "desc": "录入角色",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "source_file",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "原始成绩单/试卷文件引用",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "exam_six_dim": {
+      "title": "考卷六维明细",
+      "primary_key": [
+        "paper_id",
+        "dimension"
+      ],
+      "storage": "飞书校考档案（R2）/ 运行态 JSON（R3 P3 起）；P1 快照留空",
+      "read_roles": [
+        "ORCH",
+        "AG-EXAM",
+        "AG-WEEKLY",
+        "AG-DAILY",
+        "AG-RULE",
+        "PARENT"
+      ],
+      "write_roles": [
+        "AG-EXAM"
+      ],
+      "fields": [
+        {
+          "name": "paper_id",
+          "type": "string",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "考卷编号（联合主键1）",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "dimension",
+          "type": "enum",
+          "required": true,
+          "enum": "dimension",
+          "owner": "AG-EXAM",
+          "desc": "维度（联合主键2）",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "score",
+          "type": "number",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "该维度得分",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "full_score",
+          "type": "number",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "该维度满分",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "loss_score",
+          "type": "number",
+          "owner": "AG-EXAM",
+          "desc": "失分",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "rank_in_paper",
+          "type": "integer",
+          "owner": "AG-EXAM",
+          "desc": "卷内该维度排名",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "error_count",
+          "type": "integer",
+          "owner": "AG-EXAM",
+          "desc": "对应错题数",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "evidence_ref",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "证据/错题编号引用",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "mastery_signal",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "掌握信号",
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "learning_session": {
+      "title": "学习会话",
+      "primary_key": "session_id",
+      "storage": "台账/_r3/sessions/<session_id>.json + _r3/sessions.jsonl 索引（P2 起）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "GW",
+        "ORCH"
+      ],
+      "fields": [
+        {
+          "name": "session_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^LS-[0-9]{8}-(AG-INDEX|AG-QA|AG-DAILY|AG-WEEKLY|AG-EXAM|AG-RULE|ORCH)-[0-9]{2}$",
+          "owner": "GW",
+          "desc": "会话 ID：LS-YYYYMMDD-<角色码>-两位序号",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "student_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^EDU-[0-9a-f]{8}$",
+          "owner": "GW",
+          "desc": "学生档案 ID",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "agent_role",
+          "type": "enum",
+          "required": true,
+          "enum": "roles",
+          "owner": "ORCH",
+          "desc": "本会话的执行角色",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "window",
+          "type": "integer",
+          "owner": "ORCH",
+          "desc": "窗口号 1-6（ORCH/SCHED/GW 为空）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "owner": "GW",
+          "desc": "会话日期",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "started_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "开始时间",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "ended_at",
+          "type": "datetime",
+          "owner": "GW",
+          "desc": "结束时间",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "required": true,
+          "enum": "session_status",
+          "owner": "GW",
+          "desc": "会话状态",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "trigger",
+          "type": "enum",
+          "enum": "session_trigger",
+          "owner": "ORCH",
+          "desc": "触发来源",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "input_refs",
+          "type": "string[]",
+          "owner": "ORCH",
+          "desc": "输入引用（快照/转交单/任务 ID）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "output_refs",
+          "type": "string[]",
+          "owner": "ORCH",
+          "desc": "输出引用（事件/转交单/已写文件）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "owner": "ORCH",
+          "desc": "会话摘要",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "tokens_in",
+          "type": "integer",
+          "owner": "GW",
+          "desc": "输入 token（若可得，否则空）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "tokens_out",
+          "type": "integer",
+          "owner": "GW",
+          "desc": "输出 token（若可得，否则空）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "shadow",
+          "type": "boolean",
+          "owner": "ORCH",
+          "desc": "是否影子模式会话",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        }
+      ]
+    },
+    "daily_plan": {
+      "title": "每日计划",
+      "primary_key": "plan_id",
+      "storage": "台账/_r3/daily_plan/<plan_date>.json（运行态）；权威字段与 每日计划.py --json 输出一致",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "SCHED",
+        "PARENT",
+        "STUDENT"
+      ],
+      "write_roles": [
+        "AG-DAILY",
+        "SCHED"
+      ],
+      "fields": [
+        {
+          "name": "plan_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^DP-[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "owner": "AG-DAILY",
+          "desc": "计划 ID：DP-YYYY-MM-DD",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "student_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^EDU-[0-9a-f]{8}$",
+          "owner": "AG-DAILY",
+          "desc": "学生档案 ID",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "plan_date",
+          "type": "date",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "计划日期",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "weekday",
+          "type": "string",
+          "owner": "AG-DAILY",
+          "desc": "星期（周一…周日）",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "quota",
+          "type": "integer",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "每日复测名额（2/3/4，封顶 4）",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "backlog",
+          "type": "integer",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "积压数",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "overdue",
+          "type": "integer",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "到期未复测数",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "backlog_mode",
+          "type": "boolean",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "是否积压模式",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "tasks",
+          "type": "array",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "当日任务清单（slot/type/id/subject/reason/tags）",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "budget",
+          "type": "object",
+          "owner": "AG-DAILY",
+          "desc": "时间预算分配",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "tail",
+          "type": "string",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "固定尾行：到期未复测 X｜积压 Y（｜积压模式）",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "generated_by",
+          "type": "string",
+          "owner": "AG-DAILY",
+          "desc": "生成器版本（如 每日计划.py R2.9.39）",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "generated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "AG-DAILY",
+          "desc": "生成时间",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "owner": "GW",
+          "desc": "生成该计划的会话 ID",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "enum": "plan_status",
+          "owner": "AG-DAILY",
+          "desc": "计划状态",
+          "writers": [
+            "AG-DAILY",
+            "SCHED",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "创建时间",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "最后更新时间",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "event_log": {
+      "title": "事件日志",
+      "primary_key": "event_id",
+      "storage": "台账/_r3/events/YYYY-MM.jsonl（append-only）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT"
+      ],
+      "write_roles": [
+        "GW",
+        "ORCH"
+      ],
+      "append_only": true,
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^EV-[0-9]{8}-[0-9]{6}$",
+          "owner": "GW",
+          "desc": "事件 ID：EV-YYYYMMDD-六位序号",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "occurred_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "发生时间",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "event_type",
+          "type": "enum",
+          "required": true,
+          "enum": "event_type",
+          "owner": "GW",
+          "desc": "事件类型",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "actor_role",
+          "type": "enum",
+          "required": true,
+          "enum": "roles",
+          "owner": "GW",
+          "desc": "触发角色",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "目标实体名（须在契约 entities 内）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "entity_id",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "目标实体主键",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "动作：create/update/transition/claim/close/…",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "before",
+          "type": "object",
+          "owner": "GW",
+          "desc": "变更前快照（仅变更字段）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "after",
+          "type": "object",
+          "owner": "GW",
+          "desc": "变更后值（仅变更字段）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "severity",
+          "type": "enum",
+          "required": true,
+          "enum": "severity",
+          "owner": "GW",
+          "desc": "级别",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "owner": "GW",
+          "desc": "所属会话 ID",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "correlation_id",
+          "type": "string",
+          "owner": "GW",
+          "desc": "关联 ID（串联同一业务动作的事件/审计/转交）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "source",
+          "type": "enum",
+          "enum": "event_source",
+          "owner": "GW",
+          "desc": "来源：网关/脚本/人工/迁移",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "owner": "GW",
+          "desc": "附加载荷（只放脱敏信息）",
+          "writers": [
+            "GW",
+            "ORCH"
+          ]
+        }
+      ]
+    },
+    "audit_record": {
+      "title": "审计记录",
+      "primary_key": "audit_id",
+      "storage": "台账/_r3/audit/YYYY-MM.jsonl（append-only，哈希链）",
+      "read_roles": [
+        "ORCH",
+        "AG-RULE",
+        "PARENT",
+        "GW"
+      ],
+      "write_roles": [
+        "GW"
+      ],
+      "append_only": true,
+      "fields": [
+        {
+          "name": "audit_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^AU-[0-9]{8}-[0-9]{6}$",
+          "owner": "GW",
+          "desc": "审计 ID：AU-YYYYMMDD-六位序号",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "ts",
+          "type": "datetime",
+          "required": true,
+          "owner": "GW",
+          "desc": "记录时间",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "actor_role",
+          "type": "enum",
+          "required": true,
+          "enum": "roles",
+          "owner": "GW",
+          "desc": "操作角色",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "actor_id",
+          "type": "string",
+          "owner": "GW",
+          "desc": "操作者标识（实例/窗口/家长）",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "受审计动作",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "entity_type",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "目标实体",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "entity_id",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "目标主键",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "field_changes",
+          "type": "array",
+          "owner": "GW",
+          "desc": "[{field, before, after}]，值脱敏",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "allowed",
+          "type": "boolean",
+          "required": true,
+          "owner": "GW",
+          "desc": "是否被权限门放行",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "owner": "GW",
+          "desc": "拒绝/告警原因",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "policy_ref",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "命中的权限/规则条目编号",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "prev_hash",
+          "type": "string",
+          "owner": "GW",
+          "desc": "上一条记录哈希",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "record_hash",
+          "type": "string",
+          "required": true,
+          "owner": "GW",
+          "desc": "本条记录哈希（含 prev_hash）",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "session_id",
+          "type": "string",
+          "owner": "GW",
+          "desc": "所属会话 ID",
+          "writers": [
+            "GW"
+          ]
+        },
+        {
+          "name": "correlation_id",
+          "type": "string",
+          "owner": "GW",
+          "desc": "关联 ID",
+          "writers": [
+            "GW"
+          ]
+        }
+      ]
+    },
+    "textbook_volume": {
+      "title": "教材册与页码锚点",
+      "primary_key": "tb_id",
+      "storage": "台账/教材/教材页码对照表.md（快照副本）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "PARENT"
+      ],
+      "write_roles": [
+        "AG-EXAM",
+        "AG-RULE"
+      ],
+      "fields": [
+        {
+          "name": "tb_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^TB-[A-Z]{3}-[0-9]{2}$",
+          "owner": "AG-EXAM",
+          "desc": "教材册 ID：TB-<科目码>-两位序号",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "subject_code",
+          "type": "enum",
+          "required": true,
+          "enum": "subject_code",
+          "owner": "AG-EXAM",
+          "desc": "科目",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "volume",
+          "type": "enum",
+          "required": true,
+          "enum": "volume",
+          "owner": "AG-EXAM",
+          "desc": "册次",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "版本（人教/北师大/…）",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "edition",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "版次",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "print_run",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "印次",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "单元",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "lesson",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "课",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "start_page",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "起始页",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "page_range",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "页码范围",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "four_photos_complete",
+          "type": "boolean",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "四张照是否齐",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "ebook_file",
+          "type": "string",
+          "owner": "AG-EXAM",
+          "desc": "电子版文件路径",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "confirmed_date",
+          "type": "date",
+          "owner": "AG-EXAM",
+          "desc": "确认日期",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "body_page_shot",
+          "type": "boolean",
+          "required": true,
+          "owner": "AG-EXAM",
+          "desc": "是否已拍正文页",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "progress",
+          "type": "object",
+          "owner": "AG-DAILY",
+          "desc": "进度台账进度快照",
+          "writers": [
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        }
+      ]
+    },
+    "handoff_ticket": {
+      "title": "跨窗转交单",
+      "primary_key": "ticket_id",
+      "storage": "台账/_跨窗转交单.md（表格行；快照副本）",
+      "read_roles": [
+        "ORCH",
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "SCHED",
+        "GW",
+        "PARENT"
+      ],
+      "write_roles": [
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "GW"
+      ],
+      "fields": [
+        {
+          "name": "ticket_id",
+          "type": "string",
+          "required": true,
+          "pattern": "^T-[0-9]{4}$",
+          "owner": "AG-INDEX",
+          "desc": "转交单号：T-四位序号",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "required": true,
+          "owner": "AG-INDEX",
+          "desc": "发起时间",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "from_agent",
+          "type": "enum",
+          "required": true,
+          "enum": "roles",
+          "owner": "AG-INDEX",
+          "desc": "发起方（窗口 N 映射为 AG-*）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "to_agent",
+          "type": "enum",
+          "required": true,
+          "enum": "roles",
+          "owner": "AG-INDEX",
+          "desc": "接收方",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "item",
+          "type": "string",
+          "required": true,
+          "owner": "AG-INDEX",
+          "desc": "事项",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "quote",
+          "type": "string",
+          "owner": "AG-INDEX",
+          "desc": "原话摘要",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "trigger_type",
+          "type": "enum",
+          "required": true,
+          "enum": "trigger_type",
+          "owner": "AG-INDEX",
+          "desc": "四类转交：A越界指路/B半成品交接/C新数据待消费/D到期待执行",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "required": true,
+          "enum": "handoff_status",
+          "owner": "AG-INDEX",
+          "desc": "状态",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "PARENT",
+            "GW"
+          ]
+        },
+        {
+          "name": "deadline",
+          "type": "string",
+          "owner": "AG-INDEX",
+          "desc": "期限（自由文本，如“当晚”）",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "claimed_at",
+          "type": "datetime",
+          "owner": "AG-INDEX",
+          "desc": "认领时间",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "closed_at",
+          "type": "datetime",
+          "owner": "AG-INDEX",
+          "desc": "结案时间",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "PARENT",
+            "GW"
+          ]
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "owner": "AG-INDEX",
+          "desc": "处理结果",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        },
+        {
+          "name": "dedupe_key",
+          "type": "string",
+          "required": true,
+          "owner": "AG-INDEX",
+          "desc": "幂等键：日期|从|到|事项",
+          "writers": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE",
+            "GW"
+          ]
+        }
+      ]
+    }
+  },
+  "relations": [
+    {
+      "from": "subject",
+      "to": "knowledge_point",
+      "type": "1—N",
+      "via": "subject_code",
+      "kind": "fk",
+      "desc": "一个科目下多个知识点"
+    },
+    {
+      "from": "subject",
+      "to": "textbook_volume",
+      "type": "1—N",
+      "via": "subject_code",
+      "kind": "fk",
+      "desc": "一个科目有多册教材"
+    },
+    {
+      "from": "knowledge_point",
+      "to": "knowledge_point",
+      "type": "N—N",
+      "via": "prerequisite_ids",
+      "kind": "self",
+      "desc": "前置知识点（同科内按名称解析）"
+    },
+    {
+      "from": "knowledge_point",
+      "to": "error_item",
+      "type": "1—N",
+      "via": "derived.kp_id",
+      "kind": "soft",
+      "desc": "错题按科目+文本挂到知识点"
+    },
+    {
+      "from": "error_item",
+      "to": "deep_track",
+      "type": "1—N",
+      "via": "error_id",
+      "kind": "fk",
+      "desc": "一道错题可拆分多个深度追踪步骤"
+    },
+    {
+      "from": "error_item",
+      "to": "recheck_task",
+      "type": "1—N",
+      "via": "error_id",
+      "kind": "fk",
+      "desc": "一道错题派生多个轮次的复测任务"
+    },
+    {
+      "from": "recheck_task",
+      "to": "learning_session",
+      "type": "N—1",
+      "via": "executed_in_session",
+      "kind": "soft",
+      "desc": "复测任务在某次会话中执行"
+    },
+    {
+      "from": "exam_paper",
+      "to": "exam_six_dim",
+      "type": "1—N",
+      "via": "paper_id",
+      "kind": "fk",
+      "desc": "一张考卷有多个维度明细"
+    },
+    {
+      "from": "exam_paper",
+      "to": "error_item",
+      "type": "1—N",
+      "via": "origin 内考卷编号",
+      "kind": "soft",
+      "desc": "校考错题追溯所属考卷"
+    },
+    {
+      "from": "student_profile",
+      "to": "learning_session",
+      "type": "1—N",
+      "via": "student_id",
+      "kind": "fk",
+      "desc": "学生档案下全部学习会话"
+    },
+    {
+      "from": "student_profile",
+      "to": "daily_plan",
+      "type": "1—N",
+      "via": "student_id",
+      "kind": "fk",
+      "desc": "学生档案下每日计划"
+    },
+    {
+      "from": "learning_session",
+      "to": "daily_plan",
+      "type": "1—N",
+      "via": "session_id",
+      "kind": "soft",
+      "desc": "生成每日计划的会话"
+    },
+    {
+      "from": "learning_session",
+      "to": "event_log",
+      "type": "1—N",
+      "via": "session_id",
+      "kind": "soft",
+      "desc": "会话产生的事件"
+    },
+    {
+      "from": "learning_session",
+      "to": "audit_record",
+      "type": "1—N",
+      "via": "session_id",
+      "kind": "soft",
+      "desc": "会话触发的审计"
+    },
+    {
+      "from": "recheck_task",
+      "to": "event_log",
+      "type": "1—N",
+      "via": "entity_id",
+      "kind": "soft",
+      "desc": "复测任务的状态迁移事件"
+    },
+    {
+      "from": "textbook_volume",
+      "to": "error_item",
+      "type": "1—N",
+      "via": "textbook_anchor",
+      "kind": "soft",
+      "desc": "教材锚点引用册次+版本+页偏移"
+    },
+    {
+      "from": "student_profile",
+      "to": "exam_paper",
+      "type": "1—N",
+      "via": "台账归属",
+      "kind": "soft",
+      "desc": "学生档案下校考档案"
+    },
+    {
+      "from": "daily_plan",
+      "to": "recheck_task",
+      "type": "1—N",
+      "via": "tasks[].id",
+      "kind": "soft",
+      "desc": "当日计划选入的复测任务"
+    },
+    {
+      "from": "event_log",
+      "to": "audit_record",
+      "type": "1—0..1",
+      "via": "correlation_id",
+      "kind": "soft",
+      "desc": "写操作事件与审计记录成对"
+    }
+  ],
+  "state_machines": {
+    "error_item.mastery_status": {
+      "states": [
+        "未开始",
+        "短期通过",
+        "当堂通过",
+        "24小时独立通过",
+        "7天变式通过",
+        "稳定",
+        "观察稳定",
+        "已退出"
+      ],
+      "initial": "未开始",
+      "transitions": [
+        {
+          "from": "未开始",
+          "to": "短期通过",
+          "by": [
+            "AG-DAILY",
+            "AG-QA"
+          ]
+        },
+        {
+          "from": "短期通过",
+          "to": "24小时独立通过",
+          "by": [
+            "AG-DAILY"
+          ]
+        },
+        {
+          "from": "当堂通过",
+          "to": "24小时独立通过",
+          "by": [
+            "AG-DAILY"
+          ]
+        },
+        {
+          "from": "24小时独立通过",
+          "to": "7天变式通过",
+          "by": [
+            "AG-DAILY"
+          ]
+        },
+        {
+          "from": "7天变式通过",
+          "to": "稳定",
+          "by": [
+            "AG-DAILY",
+            "AG-WEEKLY"
+          ]
+        },
+        {
+          "from": "稳定",
+          "to": "观察稳定",
+          "by": [
+            "AG-WEEKLY"
+          ]
+        },
+        {
+          "from": "*",
+          "to": "已退出",
+          "by": [
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "PARENT"
+          ],
+          "note": "需审计记录"
+        }
+      ]
+    },
+    "recheck_task.state": {
+      "states": [
+        "待排",
+        "已排",
+        "已入队",
+        "已完成",
+        "已顺延",
+        "已跳过",
+        "已作废"
+      ],
+      "initial": "待排",
+      "transitions": [
+        {
+          "from": "待排",
+          "to": "已排",
+          "by": [
+            "SCHED",
+            "AG-DAILY"
+          ]
+        },
+        {
+          "from": "已排",
+          "to": "已入队",
+          "by": [
+            "AG-DAILY"
+          ]
+        },
+        {
+          "from": "已入队",
+          "to": "已完成",
+          "by": [
+            "AG-DAILY"
+          ]
+        },
+        {
+          "from": "待排",
+          "to": "已顺延",
+          "by": [
+            "SCHED"
+          ]
+        },
+        {
+          "from": "已排",
+          "to": "已顺延",
+          "by": [
+            "SCHED"
+          ]
+        },
+        {
+          "from": "已顺延",
+          "to": "待排",
+          "by": [
+            "SCHED"
+          ]
+        },
+        {
+          "from": "*",
+          "to": "已跳过",
+          "by": [
+            "AG-DAILY"
+          ],
+          "note": "需记录原因"
+        },
+        {
+          "from": "*",
+          "to": "已作废",
+          "by": [
+            "SCHED",
+            "PARENT"
+          ],
+          "note": "需审计记录"
+        }
+      ]
+    },
+    "handoff_ticket.status": {
+      "states": [
+        "待认领",
+        "已认领",
+        "已完成",
+        "已作废"
+      ],
+      "initial": "待认领",
+      "transitions": [
+        {
+          "from": "待认领",
+          "to": "已认领",
+          "by": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE"
+          ]
+        },
+        {
+          "from": "已认领",
+          "to": "已完成",
+          "by": [
+            "AG-INDEX",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE"
+          ]
+        },
+        {
+          "from": "待认领",
+          "to": "已作废",
+          "by": [
+            "AG-INDEX",
+            "PARENT"
+          ]
+        },
+        {
+          "from": "已认领",
+          "to": "已作废",
+          "by": [
+            "AG-INDEX",
+            "PARENT"
+          ]
+        }
+      ]
+    },
+    "learning_session.status": {
+      "states": [
+        "进行中",
+        "已完成",
+        "已中止"
+      ],
+      "initial": "进行中",
+      "transitions": [
+        {
+          "from": "进行中",
+          "to": "已完成",
+          "by": [
+            "ORCH",
+            "GW"
+          ]
+        },
+        {
+          "from": "进行中",
+          "to": "已中止",
+          "by": [
+            "ORCH",
+            "GW",
+            "PARENT"
+          ]
+        }
+      ]
+    },
+    "daily_plan.status": {
+      "states": [
+        "草稿",
+        "已发布",
+        "已归档"
+      ],
+      "initial": "草稿",
+      "transitions": [
+        {
+          "from": "草稿",
+          "to": "已发布",
+          "by": [
+            "AG-DAILY",
+            "SCHED"
+          ]
+        },
+        {
+          "from": "已发布",
+          "to": "已归档",
+          "by": [
+            "AG-DAILY",
+            "GW"
+          ]
+        }
+      ]
+    }
+  },
+  "rw_summary": [
+    {
+      "entity": "student_profile",
+      "read": "全部",
+      "write": [
+        "PARENT",
+        "GW",
+        "AG-RULE"
+      ],
+      "note": "学生档案由家长维护；AG-RULE 仅可改学习配置字段"
+    },
+    {
+      "entity": "subject",
+      "read": "全部",
+      "write": [
+        "AG-RULE"
+      ],
+      "note": "静态字典"
+    },
+    {
+      "entity": "knowledge_point",
+      "read": "全部",
+      "write": [
+        "AG-DAILY",
+        "AG-INDEX",
+        "AG-RULE"
+      ],
+      "note": "掌握状态由 AG-DAILY 更新"
+    },
+    {
+      "entity": "error_item",
+      "read": "全部",
+      "write": [
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM"
+      ],
+      "note": "17 列不得增删；写入须经 GW + 共享层写入.py"
+    },
+    {
+      "entity": "deep_track",
+      "read": "全部",
+      "write": [
+        "AG-QA",
+        "AG-DAILY"
+      ],
+      "note": "深度追踪拆分属答疑"
+    },
+    {
+      "entity": "recheck_task",
+      "read": "全部",
+      "write": [
+        "AG-DAILY",
+        "SCHED",
+        "GW"
+      ],
+      "note": "AG-DAILY 改执行结果，SCHED 改排期字段"
+    },
+    {
+      "entity": "exam_paper",
+      "read": "全部",
+      "write": [
+        "AG-EXAM"
+      ],
+      "note": "校考档案归 AG-EXAM"
+    },
+    {
+      "entity": "exam_six_dim",
+      "read": "全部",
+      "write": [
+        "AG-EXAM"
+      ],
+      "note": "同上"
+    },
+    {
+      "entity": "learning_session",
+      "read": "全部",
+      "write": [
+        "GW",
+        "ORCH"
+      ],
+      "note": "网关落盘"
+    },
+    {
+      "entity": "daily_plan",
+      "read": "全部",
+      "write": [
+        "AG-DAILY",
+        "SCHED"
+      ],
+      "note": "由每日计划.py 产出后固化"
+    },
+    {
+      "entity": "event_log",
+      "read": "全部",
+      "write": [
+        "GW",
+        "ORCH"
+      ],
+      "note": "append-only"
+    },
+    {
+      "entity": "audit_record",
+      "read": [
+        "ORCH",
+        "AG-RULE",
+        "PARENT",
+        "GW"
+      ],
+      "write": [
+        "GW"
+      ],
+      "note": "append-only + 哈希链"
+    },
+    {
+      "entity": "textbook_volume",
+      "read": "全部",
+      "write": [
+        "AG-EXAM",
+        "AG-RULE"
+      ],
+      "note": "页码锚点归 AG-EXAM"
+    },
+    {
+      "entity": "handoff_ticket",
+      "read": "全部",
+      "write": [
+        "AG-INDEX",
+        "AG-QA",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM",
+        "AG-RULE",
+        "GW"
+      ],
+      "note": "发起方建单，接收方认领/结案"
+    }
+  ],
+  "privacy": {
+    "no_real_name": "student_id 用实例 ID；nickname 用称呼，不存真实姓名/学校/班级",
+    "masked_refs": "事件与审计中的 quote/summary 只存脱敏摘要，原始聊天不落状态库",
+    "retention": {
+      "learning_session": "180 天热数据，之后只留摘要",
+      "event_log": "180 天",
+      "audit_record": "长期（随台账备份）",
+      "shadow": "影子对拍 14 天后可清理（保留差异摘要）"
+    },
+    "export": "导出快照/报告默认脱敏；家长显式要求才附明细"
+  }
+}
