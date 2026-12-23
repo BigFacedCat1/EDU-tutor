@@ -95,14 +95,21 @@ class TestPolicyReal(Base):
         self.assertFalse(r["allowed"])
         self.assertEqual(r["policy_ref"], "P10")
 
-    def test_real_deny_daily_handoff(self):
-        r = policy.check_operation(
+    def test_real_daily_handoff_own_window_only_policy(self):
+        # P5 起按 R2 SKILL 37 接收方闭环：窗3可认领发往本窗的单（P5 补齐 REAL_ALLOW），但不可替别窗认领
+        r_own = policy.check_operation(
             "AG-DAILY", "handoff_ticket", "update",
             {"status": u"已认领"}, {"ticket_id": "T-0001", "status": u"待认领",
                                      "to_agent": "AG-DAILY"},
             self.model, mode="real")
-        self.assertFalse(r["allowed"])
-        self.assertEqual(r["policy_ref"], "P10")
+        self.assertTrue(r_own["allowed"], r_own)
+        r_cross = policy.check_operation(
+            "AG-DAILY", "handoff_ticket", "update",
+            {"status": u"已认领"}, {"ticket_id": "T-0088", "status": u"待认领",
+                                     "to_agent": "AG-EXAM"},
+            self.model, mode="real")
+        self.assertFalse(r_cross["allowed"])
+        self.assertIn(r_cross["policy_ref"], ("P08", "P12"))
 
     def test_real_deny_index_error_item(self):
         r = policy.check_operation(
@@ -281,13 +288,22 @@ class TestGatewayReal(Base):
         self.assertEqual(r["data"]["results"][0]["policy_ref"], "P11")
         self.assertEqual(self.csv_sha(), sha0)
 
-    def test_real_daily_handoff_denied_p10(self):
+    def test_real_daily_handoff_cross_window_denied_gw(self):
         sha0 = self.csv_sha()
-        r = self.gw.submit("AG-DAILY", self.sess, [{
+        WR._add_ticket_to_fixture(self.ledger, u"| 88 | 2026-12-23 09:30 | 窗口 2 | 窗口 5 | 校考错题复核 | “第3题算校考” | 待认领 | 本周 |")
+        hsha0 = C.sha256_file(os.path.join(self.ledger, u"_跨窗转交单.md"))
+        r_cross = self.gw.submit("AG-DAILY", self.sess, [{
+            "op": "update", "entity": "handoff_ticket", "entity_id": "T-0088",
+            "payload": {"status": u"已认领"}}])
+        self.assertFalse(r_cross["ok"])
+        self.assertIn(r_cross["data"]["results"][0]["policy_ref"], ("P08", "P12"))
+        self.assertEqual(C.sha256_file(os.path.join(self.ledger, u"_跨窗转交单.md")), hsha0)
+        self.assertEqual(self.csv_sha(), sha0)
+        # 本窗（窗口3）T-0001 认领允许
+        r_own = self.gw.submit("AG-DAILY", self.sess, [{
             "op": "update", "entity": "handoff_ticket", "entity_id": "T-0001",
             "payload": {"status": u"已认领"}}])
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["data"]["results"][0]["policy_ref"], "P10")
+        self.assertTrue(r_own["ok"], r_own.get("message"))
         self.assertEqual(self.csv_sha(), sha0)
 
     def test_real_index_claim_and_close_need_result(self):
@@ -366,7 +382,8 @@ class TestOrchestratorReal(Base):
         self.assertEqual(self.csv_sha(), sha1)
 
     def test_real_rejects_other_role(self):
-        r = O.run_session(self.ledger, "AG-QA", today="2026-12-23",
+        # P5 起 AG-QA 已开放 real，改用未开放 real 的 AG-RULE 验证角色门拦截
+        r = O.run_session(self.ledger, "AG-RULE", today="2026-12-23",
                           idem_key="real:x", mode="real")
         self.assertEqual(r["code"], 2)
         self.assertFalse(r["ok"])
@@ -403,8 +420,9 @@ class TestCliP3(Base):
         self.assertIn("idem-key", out + err)
 
     def test_cli_real_rejects_non_whitelist_role(self):
+        # P5 起 AG-WEEKLY 已开放 real，改用未开放 real 的 AG-RULE 验证 CLI 角色门
         rc, out, err = run_cli(ORCH, ["--ledger", self.ledger, "--mode", "real",
-                                      "--role", "AG-WEEKLY", "--today", "2026-12-23",
+                                      "--role", "AG-RULE", "--today", "2026-12-23",
                                       "--idem-key", "real:x"])
         self.assertEqual(rc, 2)
 

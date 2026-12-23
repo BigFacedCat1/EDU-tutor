@@ -1,6 +1,6 @@
 {
   "schema": "edu-state-model/v1",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "title": "R3 智能体状态模型 V1 契约",
   "baseline": "R2.9.39",
   "description": "R3 状态库的唯一机读契约。运行时权威源为本地 CSV/JSON（D1）；本契约描述 V1 快照与运行态实体的字段、主键、枚举、关系与字段级读写属主。校验器按本文件执行，不在代码里另写实体表。",
@@ -56,11 +56,11 @@
     ],
     "dimension": [
       "基础识记",
+      "术语辨析",
       "概念理解",
       "应用能力",
-      "综合运用",
-      "词汇概念",
-      "其他"
+      "答题规范",
+      "应试策略"
     ],
     "source": [
       "日检",
@@ -92,14 +92,14 @@
       "7天变式通过",
       "稳定",
       "观察稳定",
-      "已退出"
+      "已退出",
+      "15—30天综合复测"
     ],
     "q_grade": [
       "Q1",
       "Q2",
       "Q3",
-      "Q4",
-      "Q5"
+      "Q4"
     ],
     "exam_nature": [
       "真",
@@ -172,7 +172,12 @@
       "周测",
       "模拟",
       "校考",
-      "其他"
+      "其他",
+      "校考月考",
+      "校考期中",
+      "校考期末",
+      "小测验",
+      "周测验"
     ],
     "volume": [
       "上册",
@@ -237,7 +242,7 @@
     "student_profile": {
       "title": "学生档案",
       "primary_key": "student_id",
-      "storage": "台账/学生配置.json + _实例身份卡.json（快照副本）",
+      "storage": "建档字段：台账/学生配置.json + _实例身份卡.json；阶段字段：_r3/s1_stage_fields.json（窗口4）；校考字段：_r3/s1_exam_fields.json（窗口5）",
       "read_roles": [
         "ORCH",
         "AG-INDEX",
@@ -253,7 +258,10 @@
       "write_roles": [
         "PARENT",
         "GW",
-        "AG-RULE"
+        "AG-RULE",
+        "AG-DAILY",
+        "AG-WEEKLY",
+        "AG-EXAM"
       ],
       "fields": [
         {
@@ -441,8 +449,7 @@
           "owner": "PARENT",
           "desc": "日检相关扩展字段（不固定 schema）",
           "writers": [
-            "PARENT",
-            "AG-RULE",
+            "AG-DAILY",
             "GW"
           ]
         },
@@ -450,10 +457,9 @@
           "name": "stage_fields",
           "type": "object",
           "owner": "PARENT",
-          "desc": "学段相关扩展字段",
+          "desc": "阶段字段对象（周/月检结论、完成率阶段值、盘点日期与记录等，归窗口4 AG-WEEKLY；存 _r3/s1_stage_fields.json）",
           "writers": [
-            "PARENT",
-            "AG-RULE",
+            "AG-WEEKLY",
             "GW"
           ]
         },
@@ -461,10 +467,9 @@
           "name": "exam_fields",
           "type": "object",
           "owner": "PARENT",
-          "desc": "考试相关扩展字段",
+          "desc": "校考字段对象（正式校考汇总与六维结论，归窗口5 AG-EXAM；仅正式校考真题写，存 _r3/s1_exam_fields.json）",
           "writers": [
-            "PARENT",
-            "AG-RULE",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -717,7 +722,6 @@
         "STUDENT"
       ],
       "write_roles": [
-        "AG-INDEX",
         "AG-QA",
         "AG-DAILY",
         "AG-WEEKLY",
@@ -729,11 +733,13 @@
           "type": "string",
           "required": true,
           "pattern": "^(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}$",
-          "owner": "AG-INDEX",
+          "owner": "GW",
           "desc": "记录编号（第1列）",
           "writers": [
-            "AG-INDEX",
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -742,22 +748,27 @@
           "type": "enum",
           "required": true,
           "enum": "subject_code",
-          "owner": "AG-INDEX",
+          "owner": "GW",
           "desc": "科目（第2列，存科目码）",
           "writers": [
-            "AG-INDEX",
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
         {
           "name": "dimension",
           "type": "enum",
-          "enum": "dimension",
-          "owner": "AG-QA",
+          "enum": null,
+          "owner": "GW",
           "desc": "维度（第3列）",
           "writers": [
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -766,11 +777,13 @@
           "type": "enum",
           "required": true,
           "enum": "source",
-          "owner": "AG-INDEX",
+          "owner": "GW",
           "desc": "来源（第4列）",
           "writers": [
-            "AG-INDEX",
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -778,11 +791,13 @@
           "name": "origin",
           "type": "string",
           "required": true,
-          "owner": "AG-INDEX",
+          "owner": "GW",
           "desc": "具体出处（第5列）",
           "writers": [
-            "AG-INDEX",
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -822,20 +837,20 @@
           "name": "error_cause",
           "type": "enum",
           "enum": "error_cause",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "错因类别（第9列）",
           "writers": [
-            "AG-QA",
+            "AG-DAILY",
             "GW"
           ]
         },
         {
           "name": "error_summary",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "错因摘要（第10列）",
           "writers": [
-            "AG-QA",
+            "AG-DAILY",
             "GW"
           ]
         },
@@ -854,10 +869,13 @@
         {
           "name": "deep_trace_tags",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "GW",
           "desc": "关联深度追踪（第12列，含分流/组/补填/排期等标签原文）",
           "writers": [
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -868,6 +886,8 @@
           "owner": "AG-EXAM",
           "desc": "数据状态 Q 档（第13列）",
           "writers": [
+            "AG-QA",
+            "AG-WEEKLY",
             "AG-EXAM",
             "GW"
           ]
@@ -879,6 +899,8 @@
           "owner": "AG-EXAM",
           "desc": "数据可信度/考试性质（第14列）",
           "writers": [
+            "AG-QA",
+            "AG-WEEKLY",
             "AG-EXAM",
             "GW"
           ]
@@ -887,11 +909,13 @@
           "name": "entered_at",
           "type": "date",
           "required": true,
-          "owner": "AG-INDEX",
+          "owner": "GW",
           "desc": "录入时间（第15列）",
           "writers": [
-            "AG-INDEX",
             "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
             "GW"
           ]
         },
@@ -914,7 +938,8 @@
           "writers": [
             "AG-DAILY",
             "AG-WEEKLY",
-            "GW"
+            "GW",
+            "AG-EXAM"
           ]
         },
         {
@@ -980,8 +1005,8 @@
         "PARENT"
       ],
       "write_roles": [
-        "AG-QA",
-        "AG-DAILY"
+        "AG-DAILY",
+        "AG-EXAM"
       ],
       "fields": [
         {
@@ -989,12 +1014,12 @@
           "type": "string",
           "required": true,
           "pattern": "^DT-[0-9A-Za-z-]+$",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "追踪记录 ID",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-EXAM"
           ]
         },
         {
@@ -1002,21 +1027,20 @@
           "type": "string",
           "required": true,
           "pattern": "^(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}$",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "所属错题 record_id",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-EXAM"
           ]
         },
         {
           "name": "question_id",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "题号/小题号",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
             "GW"
           ]
@@ -1025,21 +1049,20 @@
           "name": "seq_no",
           "type": "integer",
           "required": true,
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "同错题内序号",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-EXAM"
           ]
         },
         {
           "name": "error_cause",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "错因",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
             "GW"
           ]
@@ -1047,10 +1070,9 @@
         {
           "name": "skill_tag",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "能力/技巧标签",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
             "GW"
           ]
@@ -1058,10 +1080,9 @@
         {
           "name": "half_step_prompt",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "半步提示",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
             "GW"
           ]
@@ -1069,10 +1090,9 @@
         {
           "name": "answer_chain",
           "type": "string[]",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "正确推理链",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
             "GW"
           ]
@@ -1080,10 +1100,9 @@
         {
           "name": "correction_mode",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "纠错方式",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
             "GW"
           ]
@@ -1101,23 +1120,23 @@
         {
           "name": "teacher_note",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "讲评备注",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-EXAM"
           ]
         },
         {
           "name": "source_ref",
           "type": "string",
-          "owner": "AG-QA",
+          "owner": "AG-DAILY",
           "desc": "来源引用",
           "writers": [
-            "AG-QA",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-EXAM"
           ]
         },
         {
@@ -1161,7 +1180,8 @@
       "write_roles": [
         "AG-DAILY",
         "SCHED",
-        "GW"
+        "GW",
+        "AG-WEEKLY"
       ],
       "fields": [
         {
@@ -1173,7 +1193,8 @@
           "desc": "复测任务 ID：RT-<record_id>-<轮次码>",
           "writers": [
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -1185,7 +1206,8 @@
           "desc": "所属错题 record_id",
           "writers": [
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -1197,7 +1219,8 @@
           "desc": "复测轮次类型",
           "writers": [
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -1208,7 +1231,8 @@
           "desc": "到期日，来自错题复测日期",
           "writers": [
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -1219,7 +1243,8 @@
           "writers": [
             "SCHED",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -1231,7 +1256,8 @@
           "writers": [
             "SCHED",
             "AG-DAILY",
-            "GW"
+            "GW",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -1367,13 +1393,37 @@
           "writers": [
             "GW"
           ]
+        },
+        {
+          "name": "error_ids",
+          "type": "string[]",
+          "required": false,
+          "writers": [
+            "AG-WEEKLY",
+            "AG-DAILY",
+            "GW"
+          ],
+          "owner": "AG-WEEKLY",
+          "desc": "本次排期包含的错题编号清单"
+        },
+        {
+          "name": "quota",
+          "type": "integer",
+          "required": false,
+          "writers": [
+            "AG-WEEKLY",
+            "AG-DAILY",
+            "GW"
+          ],
+          "owner": "AG-WEEKLY",
+          "desc": "本次排期名额（0–4，封顶4）"
         }
       ]
     },
     "exam_paper": {
       "title": "考卷",
       "primary_key": "paper_id",
-      "storage": "飞书校考档案（R2）/ 运行态 JSON（R3 P3 起）；P1 快照留空",
+      "storage": "R2 S4 本地兜底 S卷-学期/考卷题库.csv（严格15列）+ R3 完整档案 _r3/exam_paper/<paper_id>.json",
       "read_roles": [
         "ORCH",
         "AG-INDEX",
@@ -1393,7 +1443,7 @@
           "name": "paper_id",
           "type": "string",
           "required": true,
-          "pattern": "^KJ-[0-9A-Za-z]+-[一-龥]+-[一-龥]+-[0-9]+$",
+          "pattern": "^KJ-[0-9A-Za-z一-龥]+-[一-龥]+-[一-龥]+-[0-9]{3,}$",
           "owner": "AG-EXAM",
           "desc": "考卷编号：KJ-<学年学期>-<科目>-<考试名>-<序号>",
           "writers": [
@@ -1539,6 +1589,84 @@
           "writers": [
             "GW"
           ]
+        },
+        {
+          "name": "q_grade",
+          "type": "enum",
+          "enum": "q_grade",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "数据质量 Q1–Q4（S4 考卷题库列）"
+        },
+        {
+          "name": "exam_scope",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "考试范围/单元"
+        },
+        {
+          "name": "paper_form",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "考卷形式"
+        },
+        {
+          "name": "evidence_level",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "证据来源 P1–P5"
+        },
+        {
+          "name": "school",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "学校/班级"
+        },
+        {
+          "name": "unattributed_loss",
+          "type": "number",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "未归因失分分值"
+        },
+        {
+          "name": "six_dims",
+          "type": "object",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "六维得分载荷：dimension -> {score, full_score?, reason?, action?, evidence?}；Q4 考卷禁止非空"
         }
       ]
     },
@@ -1548,7 +1676,7 @@
         "paper_id",
         "dimension"
       ],
-      "storage": "飞书校考档案（R2）/ 运行态 JSON（R3 P3 起）；P1 快照留空",
+      "storage": "校考六维/校考六维-*.csv（R2 本地六维 CSV，供六维统计.py 聚合）",
       "read_roles": [
         "ORCH",
         "AG-EXAM",
@@ -1665,13 +1793,69 @@
           "writers": [
             "GW"
           ]
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "科目中文名"
+        },
+        {
+          "name": "q_grade",
+          "type": "enum",
+          "enum": "q_grade",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "数据质量 Q 档"
+        },
+        {
+          "name": "exam_date",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "考试日期"
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "失分原因"
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "required": false,
+          "writers": [
+            "AG-EXAM",
+            "GW"
+          ],
+          "owner": "AG-EXAM",
+          "desc": "训练动作"
         }
       ]
     },
     "learning_session": {
       "title": "学习会话",
       "primary_key": "session_id",
-      "storage": "台账/_r3/sessions/<session_id>.json + _r3/sessions.jsonl 索引（P2 起）",
+      "storage": "会话运行句柄：_r3/sessions/<session_id>.json + _r3/sessions.jsonl（session.py，P2 起）；进度线索详情档案：_r3/learning_session/<session_id>.json（P5 writer 写入）。运行态快照不装载 learning_session（沿用 P2 口径）",
       "read_roles": [
         "ORCH",
         "AG-INDEX",
@@ -1686,7 +1870,8 @@
       ],
       "write_roles": [
         "GW",
-        "ORCH"
+        "ORCH",
+        "AG-QA"
       ],
       "fields": [
         {
@@ -1698,7 +1883,8 @@
           "desc": "会话 ID：LS-YYYYMMDD-<角色码>-两位序号",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1710,7 +1896,8 @@
           "desc": "学生档案 ID",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1722,7 +1909,8 @@
           "desc": "本会话的执行角色",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1732,7 +1920,8 @@
           "desc": "窗口号 1-6（ORCH/SCHED/GW 为空）",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1743,7 +1932,8 @@
           "desc": "会话日期",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1754,7 +1944,8 @@
           "desc": "开始时间",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1764,7 +1955,8 @@
           "desc": "结束时间",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1776,7 +1968,8 @@
           "desc": "会话状态",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1787,7 +1980,8 @@
           "desc": "触发来源",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1797,7 +1991,8 @@
           "desc": "输入引用（快照/转交单/任务 ID）",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1807,7 +2002,8 @@
           "desc": "输出引用（事件/转交单/已写文件）",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1817,7 +2013,8 @@
           "desc": "会话摘要",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1847,7 +2044,8 @@
           "desc": "是否影子模式会话",
           "writers": [
             "GW",
-            "ORCH"
+            "ORCH",
+            "AG-QA"
           ]
         },
         {
@@ -1857,8 +2055,7 @@
           "owner": "GW",
           "desc": "创建时间",
           "writers": [
-            "GW",
-            "ORCH"
+            "GW"
           ]
         },
         {
@@ -1868,9 +2065,20 @@
           "owner": "GW",
           "desc": "最后更新时间",
           "writers": [
-            "GW",
-            "ORCH"
+            "GW"
           ]
+        },
+        {
+          "name": "progress_clue",
+          "type": "object",
+          "required": false,
+          "writers": [
+            "AG-QA",
+            "AG-DAILY",
+            "GW"
+          ],
+          "owner": "AG-QA",
+          "desc": "课时进度线索（S7 进度线索行字段：subject/volume/unit/lesson/grade/basis）"
         }
       ]
     },
@@ -2447,7 +2655,6 @@
         "PARENT"
       ],
       "write_roles": [
-        "AG-EXAM",
         "AG-RULE"
       ],
       "fields": [
@@ -2459,7 +2666,6 @@
           "owner": "AG-EXAM",
           "desc": "教材册 ID：TB-<科目码>-两位序号",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2472,7 +2678,6 @@
           "owner": "AG-EXAM",
           "desc": "科目",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2485,7 +2690,6 @@
           "owner": "AG-EXAM",
           "desc": "册次",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2497,7 +2701,6 @@
           "owner": "AG-EXAM",
           "desc": "版本（人教/北师大/…）",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2508,7 +2711,6 @@
           "owner": "AG-EXAM",
           "desc": "版次",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2519,7 +2721,6 @@
           "owner": "AG-EXAM",
           "desc": "印次",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2530,7 +2731,6 @@
           "owner": "AG-EXAM",
           "desc": "单元",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2541,7 +2741,6 @@
           "owner": "AG-EXAM",
           "desc": "课",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2552,7 +2751,6 @@
           "owner": "AG-EXAM",
           "desc": "起始页",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2563,7 +2761,6 @@
           "owner": "AG-EXAM",
           "desc": "页码范围",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2575,7 +2772,6 @@
           "owner": "AG-EXAM",
           "desc": "四张照是否齐",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2586,7 +2782,6 @@
           "owner": "AG-EXAM",
           "desc": "电子版文件路径",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2597,7 +2792,6 @@
           "owner": "AG-EXAM",
           "desc": "确认日期",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2609,7 +2803,6 @@
           "owner": "AG-EXAM",
           "desc": "是否已拍正文页",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -2620,7 +2813,6 @@
           "owner": "AG-DAILY",
           "desc": "进度台账进度快照",
           "writers": [
-            "AG-EXAM",
             "AG-RULE",
             "GW"
           ]
@@ -3028,6 +3220,7 @@
         "当堂通过",
         "24小时独立通过",
         "7天变式通过",
+        "15—30天综合复测",
         "稳定",
         "观察稳定",
         "已退出"
@@ -3038,8 +3231,7 @@
           "from": "未开始",
           "to": "短期通过",
           "by": [
-            "AG-DAILY",
-            "AG-QA"
+            "AG-DAILY"
           ]
         },
         {
@@ -3083,10 +3275,38 @@
           "to": "已退出",
           "by": [
             "AG-DAILY",
-            "AG-WEEKLY",
-            "PARENT"
+            "PARENT",
+            "AG-WEEKLY"
           ],
           "note": "需审计记录"
+        },
+        {
+          "from": "7天变式通过",
+          "to": "24小时独立通过",
+          "by": [
+            "AG-WEEKLY"
+          ]
+        },
+        {
+          "from": "15—30天综合复测",
+          "to": "7天变式通过",
+          "by": [
+            "AG-WEEKLY"
+          ]
+        },
+        {
+          "from": "稳定",
+          "to": "7天变式通过",
+          "by": [
+            "AG-WEEKLY"
+          ]
+        },
+        {
+          "from": "观察稳定",
+          "to": "7天变式通过",
+          "by": [
+            "AG-WEEKLY"
+          ]
         }
       ]
     },
@@ -3107,7 +3327,8 @@
           "to": "已排",
           "by": [
             "SCHED",
-            "AG-DAILY"
+            "AG-DAILY",
+            "AG-WEEKLY"
           ]
         },
         {
@@ -3202,7 +3423,12 @@
           "to": "已作废",
           "by": [
             "AG-INDEX",
-            "PARENT"
+            "PARENT",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE"
           ]
         },
         {
@@ -3210,7 +3436,12 @@
           "to": "已作废",
           "by": [
             "AG-INDEX",
-            "PARENT"
+            "PARENT",
+            "AG-QA",
+            "AG-DAILY",
+            "AG-WEEKLY",
+            "AG-EXAM",
+            "AG-RULE"
           ]
         }
       ]

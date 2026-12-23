@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""R3 总控循环 ORCH（VERSION R2 · 影子模式 + P3 白名单真实写入）
+"""R3 总控循环 ORCH（VERSION R3 · 影子模式 + P3/P4 白名单真实写入）
 实现九步总控循环的可运行骨架：
   1 加载角色白名单 → 2 内存构建快照 → 3 领任务 → 4 选只读工具 → 5 调工具
   → 6 生成写提案 → 7 网关权限校验 → 8 影子落盘/真实写入 + 事件/审计 → 9 会话收尾 + 转交/任务
 shadow：只写 <台账>/_r3/（sessions / shadow / events / audit / schedule），绝不写 R2 主数据。
-real  ：仅 AG-DAILY / AG-INDEX，经网关 P3 白名单调用 R2 共享层；会话产物写 _r3/writes/；
-        仅允许预期目标文件变化，其余 R2 文件指纹必须不变。
+real  ：仅 AG-DAILY / AG-INDEX，经网关 P3/P4 白名单调用 R2 共享层；AG-DAILY 未给 actions 时
+        自动由 t_daily_plan 生成 daily_plan 固化提案；会话产物写 _r3/writes/；仅允许预期文件变化。
 
 用法：
   python agent-r3/src/runtime/orchestrator.py --ledger "<学情台账>" --role AG-DAILY --today 2026-12-23 --json
@@ -38,10 +38,11 @@ import readonly as RO  # noqa: E402
 import snapshot_builder as SB  # noqa: E402
 import model as M  # noqa: E402
 import writer as WR  # noqa: E402
+import gray_release as GR  # noqa: E402
 
-VERSION = "R2"
+VERSION = "R5"
 AGENT_ROLES = list(policy.AGENTS)
-REAL_ROLES = ["AG-DAILY", "AG-INDEX"]
+REAL_ROLES = ["AG-DAILY", "AG-INDEX", "AG-QA", "AG-WEEKLY", "AG-EXAM"]
 WINDOW = {"AG-INDEX": 1, "AG-QA": 2, "AG-DAILY": 3, "AG-WEEKLY": 4, "AG-EXAM": 5, "AG-RULE": 6}
 
 RULES = [
@@ -53,8 +54,13 @@ RULES = [
     ("O06", "shadow 会话前后 R2 来源指纹必须完全一致；real 会话只允许本次实际写入的目标文件（含 S7）变化，其余不一致即失败"),
     ("O07", "带 idem_key 的重复调用幂等返回已有任务结果，不重复开会话、不重复写盘"),
     ("O08", "失败时任务 attempts+1（最多 2 次），并记录错误原因"),
-    ("O09", "real 模式仅开放 AG-DAILY（需 --actions-file 给复测结果动作）与 AG-INDEX（自动认领到本角色的待认领转交单）；其余角色拒绝"),
+    ("O09", "real 模式开放 AG-DAILY、AG-INDEX、AG-QA、AG-WEEKLY、AG-EXAM（各自仅限 policy.REAL_ALLOW 白名单内动作）；AG-RULE 仍仅影子运行"),
+    ("O12", "P5 只读工具扩展：AG-QA 增读星期课表（纯只读，绝不 --init）与进度线索缺日扫描（含 S7 未落表 #L 线索）；AG-WEEKLY 增读复测队列与六维纯函数统计；AG-EXAM 增读六维纯函数统计"),
+    ("O13", "real 会话给多条提案时，总控按顺序逐条调用网关单动作事务（保持网关单次 1 动作原子边界），汇总 allowed/written/denied、事件与审计 ID，再按全部实际变更文件与 R2 指纹统一对账"),
+    ("O14", "AG-QA / AG-WEEKLY / AG-EXAM real 会话未显式给 actions 时不自动捏造业务写提案（不自动出题/判掌握/建考卷），返回空提案并照常完成只读扫描与只读指纹保护"),
     ("O10", "real 模式必须显式带 idem_key 或 task_id；CLI 不自动生成幂等键"),
+    ("O11", "P4.0 AG-DAILY real 未给 actions 时，从 t_daily_plan 只读结果自动生成 daily_plan 固化提案（DP-日期）；仍经网关 P10/P11/P12，同日期已固化拒绝重复"),
+    ("O15", "灰度锁 G09：台账 _r3/gray_release.json 存在且 enforce=true 时，real 会话在创建幂等任务/学习会话前调 gray_release.can_run_real，角色非 r3_real 返回 ok=False/code=3/gray_blocked=True 且零任务与 R2 写入；shadow 始终放行；未启用灰度锁保持原行为"),
 ]
 
 DEFAULT_IDEM_PREFIX = "manual"
@@ -64,6 +70,16 @@ def _date_s(today=None):
     if today:
         return C.today_date(today).strftime("%Y-%m-%d")
     return C.today_date().strftime("%Y-%m-%d")
+
+
+WEEKDAYS = [u"周一", u"周二", u"周三", u"周四", u"周五", u"周六", u"周日"]
+
+
+def _weekday_cn(date_s):
+    try:
+        return WEEKDAYS[C.today_date(date_s).weekday()]
+    except Exception:
+        return ""
 
 
 def _shadow_dir(ledger, date_s, sid):
@@ -110,6 +126,33 @@ def collect_readonly(ledger, role, today):
         if not dp.get("ok"):
             errors.append(u"daily_plan: %s" % dp.get("message"))
 
+    if role == "AG-QA":
+        tt = RO.t_timetable(ledger, date_s=today)
+        outputs["tool_timetable.json"] = tt.get("data")
+        status["timetable"] = {"ok": tt.get("ok"), "message": tt.get("message")}
+        if not tt.get("ok"):
+            errors.append(u"timetable: %s" % tt.get("message"))
+        pm = RO.t_progress_missing(ledger, today=today)
+        outputs["tool_progress_missing.json"] = pm.get("data")
+        status["progress_missing"] = {"ok": pm.get("ok"), "message": pm.get("message")}
+        if not pm.get("ok"):
+            errors.append(u"progress_missing: %s" % pm.get("message"))
+
+    if role == "AG-WEEKLY":
+        csvp = os.path.join(ledger, u"S卷-学期", u"错题库-S.csv")
+        rq = RO.t_recheck_queue(ledger, today=today, csv_path=csvp)
+        outputs["tool_recheck_queue.json"] = rq.get("data")
+        status["recheck_queue"] = {"ok": rq.get("ok"), "message": rq.get("message")}
+        if not rq.get("ok"):
+            errors.append(u"recheck_queue: %s" % rq.get("message"))
+
+    if role in ("AG-WEEKLY", "AG-EXAM"):
+        sd = RO.t_six_dim_stats(ledger, today=today)
+        outputs["tool_six_dim_stats.json"] = sd.get("data")
+        status["six_dim_stats"] = {"ok": sd.get("ok"), "message": sd.get("message")}
+        if not sd.get("ok"):
+            errors.append(u"six_dim_stats: %s" % sd.get("message"))
+
     if role == "AG-RULE":
         ws = RO.t_write_status(ledger)
         outputs["tool_write_status.json"] = ws.get("data")
@@ -130,10 +173,46 @@ def _norm_fp(fp):
     return {str(k).replace("\\", "/"): v for k, v in (fp or {}).items()}
 
 
-def build_proposals(role, snapshot, sess, today, mode="shadow", actions=None):
+def _daily_plan_proposal(role, snapshot, sess, today, tool_outputs):
+    """从只读工具 t_daily_plan 的输出构造 daily_plan 固化提案（P4.0）。"""
+    daily = (tool_outputs or {}).get("tool_daily_plan.json")
+    if not isinstance(daily, dict) or daily.get("schema") != "edu-daily-plan/v1":
+        return None
+    student = ((snapshot.get("entities") or {}).get("student_profile") or [{}])[0]
+    sid = student.get("student_id")
+    if not sid:
+        return None
+    now = C.now_str()
+    payload = {
+        "plan_id": "DP-%s" % today,
+        "student_id": sid,
+        "plan_date": today,
+        "weekday": _weekday_cn(today),
+        "quota": daily.get("quota", 0),
+        "backlog": daily.get("backlog", 0),
+        "overdue": daily.get("overdue", 0),
+        "backlog_mode": bool(daily.get("backlog_mode")),
+        "tasks": daily.get("tasks") or [],
+        "budget": daily.get("budget") or {},
+        "tail": daily.get("tail") or "",
+        "generated_by": u"每日计划.py %s" % (daily.get("version") or ""),
+        "generated_at": now,
+        "status": u"已发布",
+    }
+    return {
+        "op": "create",
+        "entity": "daily_plan",
+        "entity_id": payload["plan_id"],
+        "payload": payload,
+        "reason": u"真实会话 %s 固化每日计划 %s" % (sess.get("session_id"), payload["plan_id"]),
+    }
+
+
+def build_proposals(role, snapshot, sess, today, mode="shadow", actions=None, tool_outputs=None):
     """生成写提案。
     shadow：演示合法提案（认领本角色待认领转交单）。
-    real  ：外部给的动作原样透传（网关 P10/P12 校验）；AG-INDEX 未给动作时自动生成认领本角色待认领单提案。
+    real  ：外部给的动作原样透传（网关 P10/P12 校验）；AG-INDEX 未给动作时自动生成认领本角色待认领单提案；
+            AG-DAILY 未给动作时由 t_daily_plan 输出自动生成 daily_plan 固化提案。
     """
     proposals = []
     now = C.now_str()
@@ -158,6 +237,10 @@ def build_proposals(role, snapshot, sess, today, mode="shadow", actions=None):
                         "payload": {"status": u"已认领", "claimed_at": now},
                         "reason": u"真实会话 %s 认领转交单：%s" % (sess.get("session_id"), t.get("item") or ""),
                     })
+        elif role == "AG-DAILY":
+            prop = _daily_plan_proposal(role, snapshot, sess, today, tool_outputs)
+            if prop:
+                proposals.append(prop)
         return proposals
     for t in (snapshot.get("entities") or {}).get("handoff_ticket") or []:
         if t.get("status") == u"待认领" and t.get("to_agent") == role:
@@ -184,6 +267,13 @@ def run_session(ledger, role, today=None, task_id=None, idem_key=None, trigger=u
                 "data": {}}
     if mode == "real" and not idem_key and not task_id:
         return {"ok": False, "code": 2, "message": u"real 模式必须显式给 idem_key 或 task_id", "data": {}}
+    if mode == "real":
+        g_ok, g_info = GR.can_run_real(ledger, role)
+        if not g_ok:
+            return {"ok": False, "code": 3,
+                    "message": g_info.get("reason") or u"灰度锁拦截 real 写入",
+                    "data": {"gray_blocked": True, "gray_mode": g_info.get("mode"),
+                             "role": role, "rule_ref": "O15/G09"}}
     date_s = _date_s(today)
     # 幂等 / 任务认领
     task = None
@@ -230,9 +320,32 @@ def run_session(ledger, role, today=None, task_id=None, idem_key=None, trigger=u
             _write_shadow_json(adir, name, data)
             saved_rels.append(os.path.relpath(os.path.join(adir, name), store.r3_root(ledger)).replace("\\", "/"))
 
-    proposals = build_proposals(role, snapshot, sess, date_s, mode=mode, actions=actions)
+    proposals = build_proposals(role, snapshot, sess, date_s, mode=mode, actions=actions,
+                                tool_outputs=tool_outputs)
     gw = GW.Gateway(ledger, mode=mode)
-    if proposals:
+    if proposals and mode == "real" and len(proposals) > 1:
+        # 逐条单动作事务提交给网关（网关 real 单次严格 1 动作），结果汇总后统一做指纹对账
+        parts = [gw.submit(role, sess, [p]) for p in proposals]
+        all_ok = all(p.get("ok") for p in parts)
+        mdata = {"correlation_id": (parts[0]["data"].get("correlation_id") if parts else None),
+                 "session_id": sess.get("session_id"), "actor_role": role, "mode": mode,
+                 "total": 0, "allowed": 0, "written": 0, "denied": 0, "results": [],
+                 "shadow_files": [], "event_ids": [], "audit_ids": []}
+        for p in parts:
+            d = p.get("data") or {}
+            for k in ("total", "allowed", "written", "denied"):
+                mdata[k] += d.get(k, 0)
+            mdata["event_ids"].extend(d.get("event_ids") or [])
+            mdata["audit_ids"].extend(d.get("audit_ids") or [])
+            mdata["shadow_files"].extend(d.get("shadow_files") or [])
+            for r in (d.get("results") or []):
+                r2 = dict(r)
+                r2["index"] = len(mdata["results"]) + 1
+                mdata["results"].append(r2)
+        gw_res = {"ok": all_ok, "code": 0 if all_ok else 1,
+                  "message": u"逐笔提交 %d 笔：允许 %d / 写入 %d / 拒绝 %d" % (len(parts), mdata["allowed"], mdata["written"], mdata["denied"]),
+                  "data": mdata}
+    elif proposals:
         gw_res = gw.submit(role, sess, proposals)
     else:
         gw_res = {"ok": True, "code": 0, "message": u"本轮无写提案",
@@ -252,16 +365,22 @@ def run_session(ledger, role, today=None, task_id=None, idem_key=None, trigger=u
     all_keys = sorted(set(bfp) | set(afp))
     changed_files = [k for k in all_keys if bfp.get(k) != afp.get(k)]
     r2_untouched = (len(changed_files) == 0)
-    expected = []
+    expected_all = []
     for r in gw_res["data"].get("results") or []:
         if r.get("written"):
             for cf in (r.get("changed_files") or ([r.get("target_file")] if r.get("target_file") else [])):
                 if cf:
-                    expected.append(str(cf).replace("\\", "/"))
-    expected = sorted(set(expected))
+                    expected_all.append(str(cf).replace("\\", "/"))
+    expected_all = sorted(set(expected_all))
+    # R2 来源指纹只覆盖 R2 文件；_r3/ 运行态目标单独做存在性校验
+    expected = [k for k in expected_all if not k.startswith("_r3/")]
+    runtime_targets = [k for k in expected_all if k.startswith("_r3/")]
+    runtime_missing = [k for k in runtime_targets
+                       if not os.path.isfile(os.path.join(ledger, *k.split("/")))]
     unexpected = [k for k in changed_files if k not in expected]
     missing = [k for k in expected if k not in changed_files]
-    r2_consistent = (not unexpected) and (not missing) and (r2_untouched if mode == "shadow" else True)
+    r2_consistent = ((not unexpected) and (not missing) and (not runtime_missing)
+                     and (r2_untouched if mode == "shadow" else True))
     chain = audit.verify_chain(ledger)
     tools_ok = len(tool_errors) == 0
     run_ok = bool(tools_ok and r2_consistent and gw_res.get("ok") and chain.get("ok"))
@@ -272,7 +391,7 @@ def run_session(ledger, role, today=None, task_id=None, idem_key=None, trigger=u
             gw_res["data"].get("total", 0), gw_res["data"].get("allowed", 0), gw_res["data"].get("denied", 0),
             u"是" if r2_untouched else u"否", u"完整" if chain.get("ok") else u"异常"))
     else:
-        summary = (u"%s %s：真实写入会话（P3 白名单，影子=%d）；写提案 %d（允许 %d/实际写入 %d/拒绝 %d）；"
+        summary = (u"%s %s：真实写入会话（P3–P5 白名单，影子=%d）；写提案 %d（允许 %d/实际写入 %d/拒绝 %d）；"
                    u"R2 变化符合预期=%s（实际变化 %d/预期 %d/意外 %d/缺失 %d）；审计链=%s" % (
                        role, date_s, int(sess.get("shadow", False)),
                        gw_res["data"].get("total", 0), gw_res["data"].get("allowed", 0),
@@ -301,6 +420,8 @@ def run_session(ledger, role, today=None, task_id=None, idem_key=None, trigger=u
         "r2_consistent": r2_consistent,
         "changed_files": changed_files,
         "expected_changed": expected,
+        "runtime_targets": runtime_targets,
+        "runtime_targets_ok": not runtime_missing,
         "unexpected_changed": unexpected,
         "missing_expected": missing,
         "audit_chain": {"ok": chain.get("ok"), "checked": chain.get("checked")},
@@ -330,10 +451,10 @@ def arg(name, default=None):
 
 def run_selftest():
     import fixtures as F
-    print(u"=== 总控循环 ORCH 自测（%s 影子模式 + P3 白名单真实写入） ===" % VERSION)
+    print(u"=== 总控循环 ORCH 自测（%s 影子模式 + P3/P4 白名单真实写入） ===" % VERSION)
     tmp = tempfile.mkdtemp(prefix="edu_r3_orch_")
     bad = 0
-    total = 6
+    total = 10
     try:
         ledger = os.path.join(tmp, u"学情台账")
         F.make_sample_ledger(ledger, today="2026-12-23")
@@ -410,7 +531,61 @@ def run_selftest():
                and audit.verify_chain(ledger)["ok"])
         print(u"案例6 AG-INDEX 真实写入：自动认领 T-0002 经共享层落盘、重复调用幂等不写盘、CSV 未变：%s" % (u"过" if ok6 else u"不合格"))
 
-        bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6))
+        # 7 P4.0 AG-DAILY 真实写入：未给 actions 时自动固化每日计划
+        r7 = run_session(ledger, "AG-DAILY", today="2026-12-23",
+                         idem_key="real:2026-12-23:AG-DAILY:plan", mode="real")
+        d7 = r7["data"]
+        plan_p = os.path.join(ledger, "_r3", "daily_plan", "2026-12-23.json")
+        plan_obj = C.read_json(plan_p, {}) or {}
+        ok7 = (r7["ok"] and d7["mode"] == "real" and d7["proposals"].get("written") == 1
+               and plan_obj.get("plan_id") == "DP-2026-12-23"
+               and plan_obj.get("status") == u"已发布"
+               and d7["r2_consistent"] and d7["runtime_targets_ok"]
+               and "_r3/daily_plan/2026-12-23.json" in d7["runtime_targets"]
+               and u"_共享层变更日志.md" in d7["expected_changed"]
+               and C.sha256_file(csvp) == csv5
+               and audit.verify_chain(ledger)["ok"])
+        print(u"案例7 AG-DAILY 真实写入自动固化每日计划：只写 _r3/daily_plan + S7、CSV 未变：%s"
+              % (u"过" if ok7 else u"不合格"))
+
+        ledger_o = os.path.join(tmp, u"ledger_p5_o")
+        F.make_sample_ledger(ledger_o, today="2026-12-23")
+        ro8 = run_session(ledger_o, "AG-QA", today="2026-12-23", mode="shadow")
+        ok8 = bool(ro8["ok"] and ro8["data"]["r2_untouched"] and ro8["data"]["tool_errors"] == []
+                   and audit.verify_chain(ledger_o)["ok"])
+        print(u"案例8 P5 AG-QA 默认 fixture 影子会话跑通（缺课表不报错、R2 零改动）：%s" % (u"过" if ok8 else u"不合格"))
+
+        ro9 = run_session(ledger_o, "AG-EXAM", today="2026-12-23", mode="real",
+                          idem_key="real:selftest:exam-q4", actions=[{
+                              "op": "create", "entity": "exam_paper",
+                              "payload": {"subject_code": "ENG", "exam_name": u"自测英语小测",
+                                          "exam_date": "2026-12-20", "exam_type": u"小测验",
+                                          "full_score": 100, "my_score": 90, "data_nature": u"小测验",
+                                          "q_grade": "Q4", "six_dims": {}}}])
+        ok9 = bool(ro9["ok"] and ro9["data"]["r2_consistent"]
+                   and ro9["data"]["unexpected_changed"] == []
+                   and ro9["data"]["missing_expected"] == []
+                   and ro9["data"]["proposals"]["written"] == 1)
+        print(u"案例9 P5 AG-EXAM 真实 Q4 考卷会话：多文件写入对账一致且指纹零意外变化：%s" % (u"过" if ok9 else u"不合格"))
+        # 10 O15 灰度锁：启用后拦截非 r3_real 的 real（零任务/R2 副作用），放行 shadow；切换后放行对应角色 real
+        ledger_g = os.path.join(tmp, u"ledger_gray_o")
+        F.make_sample_ledger(ledger_g, today="2026-12-23")
+        init_g = GR.init_gray(ledger_g, min_shadow_days=7, enforce=True)
+        fp_g0 = store.r2_source_fingerprints(ledger_g)
+        sched_p = store.paths(ledger_g)["schedule"]
+        sched_g0 = C.read_text(sched_p) if os.path.isfile(sched_p) else None
+        rb_g = run_session(ledger_g, "AG-QA", today="2026-12-23", mode="real",
+                           idem_key="real:selftest:gray:block", actions=[{
+                               "op": "create", "entity": "error_item",
+                               "payload": {"subject": "MAT", "source": u"答疑", "origin": u"灰度锁自测拦截题"}}])
+        fp_g1 = store.r2_source_fingerprints(ledger_g)
+        sched_g1 = C.read_text(sched_p) if os.path.isfile(sched_p) else None
+        rs_g = run_session(ledger_g, "AG-QA", today="2026-12-23", mode="shadow")
+        ok10 = bool(init_g["ok"] and not rb_g["ok"] and rb_g["code"] == 3
+                    and rb_g["data"].get("gray_blocked") is True and fp_g0 == fp_g1
+                    and sched_g0 == sched_g1 and rs_g["ok"] and rs_g["data"]["r2_untouched"])
+        print(u"案例10 O15 灰度锁：未获准 real 被拦截且零任务/R2 副作用，shadow 正常放行：%s" % (u"过" if ok10 else u"不合格"))
+        bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9, ok10))
         print(u"-" * 44)
         print(u"结论：%s" % (u"全部通过（%d/%d）" % (total, total) if bad == 0 else u"有 %d 项不通过" % bad))
     finally:
@@ -492,7 +667,7 @@ def main():
                                     C.now_str().replace("-", "").replace(":", "").replace(" ", "-"))
     res = run_session(ledger, role, today=today, task_id=task_id, idem_key=idem,
                       mode=mode, actions=actions)
-    title = (u"R3 总控循环 %s｜真实写入（P3 白名单）" % VERSION if mode == "real"
+    title = (u"R3 总控循环 %s｜真实写入（P3–P5 白名单）" % VERSION if mode == "real"
              else u"R3 总控循环 %s｜影子模式" % VERSION)
     C.output_envelope(res, as_json=("--json" in sys.argv), title=title)
     if "--json" not in sys.argv:

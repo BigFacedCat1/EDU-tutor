@@ -148,9 +148,10 @@ class TestPolicy(Base):
         self.assertEqual(r3["policy_ref"], "P09")
 
     def test_p10_real_mode_denied(self):
-        r = policy.check_operation("AG-DAILY", "handoff_ticket", "update",
-                                   {"status": u"已认领"},
-                                   {"status": u"待认领", "to_agent": "AG-DAILY"},
+        # P5 按 R2 SKILL 29①/37 补齐窗3补填与本窗收单后，改测仍非窗3权限的字段（source 归各建号窗）
+        r = policy.check_operation("AG-DAILY", "error_item", "update",
+                                   {"source": u"答疑"},
+                                   {"record_id": "RJ-1215-01", "source": u"日检"},
                                    self.model, mode="real")
         self.assertFalse(r["allowed"])
         self.assertEqual(r["policy_ref"], "P10")

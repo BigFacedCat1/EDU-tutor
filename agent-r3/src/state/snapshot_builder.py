@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""R3 状态库快照迁移器（VERSION R1）
+"""R3 状态库快照迁移器（VERSION R2）
 只读 R2.9.39 包外台账（学生配置.json / 知识图谱.csv / 错题库-S.csv / 错题库-D.csv /
 教材页码对照表.md / 跨窗转交单.md / _复测排期表.md / _实例身份卡.json），
 生成 edu-state-model/v1 快照 JSON。
@@ -36,7 +36,7 @@ for _p in (HERE, SRC):
 import r3common as C  # noqa: E402
 import model as M  # noqa: E402
 
-VERSION = "R1"
+VERSION = "R3"
 SCHEMA = "edu-state-model/v1"
 ID_RE = re.compile(r"(HL|RJ|ZY|XK)-[0-9]{4}-[0-9]{2,3}")
 
@@ -49,7 +49,19 @@ RULES = [
     ("S06", "复测任务由错题复测日期 + 复测排期表派生；排期只决定 scheduled_date，不改 due_date"),
     ("S07", "跨窗转交单按 Markdown 表解析；窗口 N 映射到六个角色码"),
     ("S08", "快照生成后调用状态模型校验；校验 error 不等于快照不可用，但退出码为 2"),
+    ("S09", "读取 <台账>/_r3/daily_plan/*.json 已固化每日计划进 daily_plan 实体；缺失或非法 JSON 只记 warning，不写 _r3"),
+    ("S10", "学生档案 stage_fields/exam_fields 分别合并 _r3/s1_stage_fields.json 与 _r3/s1_exam_fields.json 的 current（不改 R2 学生配置.json）"),
+    ("S11", "exam_paper 读取 S卷-学期/考卷题库.csv（严格 15 列模板表头）并合并 _r3/exam_paper/*.json 完整档案（同 paper_id 以 _r3 为准）"),
+    ("S12", "exam_six_dim 读取 校考六维/*.csv（兼容 六维统计.py 列名），主键 paper_id+dimension 去重；维度不在六维枚举的行计入考卷 unattributed_loss"),
 ]
+
+EXAM_PAPER_CSV_REL = u"S卷-学期/考卷题库.csv"
+EXAM_PAPER_HEADER = [u"考卷编号", u"考试类型", u"科目", u"年级学期", u"学校/班级", u"考试日期",
+                     u"考试范围/单元", u"考卷形式", u"数据可信度", u"出处来源", u"存档位置/附件",
+                     u"关联错题数", u"录入时间", u"录入人", u"数据质量(Q1–Q4)"]
+SIX_DIMS = (u"基础识记", u"术语辨析", u"概念理解", u"应用能力", u"答题规范", u"应试策略")
+SIX_CSV_HEADER = [u"考卷编号", u"科目", u"维度", u"六维得分", u"满分", u"失分原因", u"训练动作",
+                  u"复测日期", u"数据质量(Q档)", u"证据覆盖率", u"日期", u"最近复核日期"]
 
 WINDOW_TO_AGENT = {
     "1": "AG-INDEX", "2": "AG-QA", "3": "AG-DAILY",
@@ -156,6 +168,12 @@ def build_student(ledger, today_s, warnings):
         "exam_fields": {},
         "updated_at": _now(),
     }
+    stg = C.read_json(os.path.join(ledger, "_r3", "s1_stage_fields.json"), None)
+    if isinstance(stg, dict) and isinstance(stg.get("current"), dict):
+        prof["stage_fields"] = stg["current"]
+    exf = C.read_json(os.path.join(ledger, "_r3", "s1_exam_fields.json"), None)
+    if isinstance(exf, dict) and isinstance(exf.get("current"), dict):
+        prof["exam_fields"] = exf["current"]
     return prof
 
 
@@ -280,6 +298,10 @@ def build_errors(ledger, today, warnings, errors):
 
 # ---------------- 复测排期与复测任务 ----------------
 
+def _full_ids(text):
+    return [m.group(0) for m in ID_RE.finditer(text or u"")]
+
+
 def parse_schedule(ledger, warnings):
     path = os.path.join(ledger, u"_复测排期表.md")
     txt = C.read_text(path)
@@ -297,7 +319,7 @@ def parse_schedule(ledger, warnings):
                     dt = parts[1][:10]
                     for x in parts[2:]:
                         if x.startswith(u"完成=") or x.startswith(u"完成："):
-                            for rid in ID_RE.findall(x):
+                            for rid in _full_ids(x):
                                 executed[rid] = dt
             continue
         parts = [x.strip() for x in re.split(r"[｜|]", s) if x.strip()]
@@ -309,7 +331,7 @@ def parse_schedule(ledger, warnings):
                 continue
             k, v = p.split("=", 1)
             k = k.strip()
-            ids = ID_RE.findall(v)
+            ids = _full_ids(v)
             for rid in ids:
                 scheduled.setdefault(rid, dt)
                 slot_of.setdefault(rid, k)
@@ -329,7 +351,11 @@ def build_recheck_tasks(errors, ledger, today, warnings):
         rid = e.get("record_id")
         if not rid:
             continue
-        rtype = ROUND_FROM_STATUS.get(st, "24h")
+        slot_v = slot_of.get(rid)
+        if slot_v in (u"周检", u"C周检", u"月检") and rid not in executed:
+            rtype = u"月检抽检" if slot_v == u"月检" else u"周检抽检"
+        else:
+            rtype = ROUND_FROM_STATUS.get(st, "24h")
         code = ROUND_CODE.get(rtype, "24H")
         item = {
             "recheck_id": "RT-%s-%s" % (rid, code),
@@ -423,6 +449,155 @@ def build_textbooks(ledger, warnings):
     return out
 
 
+# ---------------- 考卷题库 / 校考六维 ----------------
+
+def _to_float(v, default=0.0):
+    try:
+        return float(u"%s" % (v if v is not None else "").strip())
+    except Exception:
+        return default
+
+
+def build_exam_six_dims(ledger, warnings, errors):
+    """读取 校考六维/*.csv → exam_six_dim 列表（按 paper_id+dimension 去重，后者覆盖前者）与未归因汇总。"""
+    six_dir = os.path.join(os.path.abspath(ledger), u"校考六维")
+    by_key = {}
+    unattributed = {}
+    if not os.path.isdir(six_dir):
+        return [], unattributed
+    for fn in sorted(os.listdir(six_dir)):
+        if not fn.endswith(".csv"):
+            continue
+        path = os.path.join(six_dir, fn)
+        header, rows = _csv_rows(path, warnings, errors, u"校考六维/%s" % fn)
+        if not rows:
+            continue
+        if not _check_header(header, SIX_CSV_HEADER, errors, u"校考六维/%s" % fn):
+            continue
+        idx = dict((h.strip(), i) for i, h in enumerate(header))
+        for raw in rows:
+            if not raw or not any((x or "").strip() for x in raw):
+                continue
+            cells = list(raw) + [""] * (len(header) - len(raw))
+            get = lambda k: (cells[idx[k]] or "").strip() if k in idx else ""
+            pid = get(u"考卷编号")
+            dim = get(u"维度")
+            if not pid or not dim:
+                warnings.append(u"校考六维/%s 存在缺考卷编号或维度的行，已跳过" % fn)
+                continue
+            sc = _to_float(get(u"六维得分"))
+            full = _to_float(get(u"满分"))
+            if dim not in SIX_DIMS:
+                unattributed[pid] = unattributed.get(pid, 0.0) + max(full - sc, 0.0)
+                continue
+            item = {
+                "paper_id": pid,
+                "dimension": dim,
+                "score": sc,
+                "full_score": full,
+                "loss_score": max(full - sc, 0.0),
+                "rank_in_paper": None,
+                "error_count": None,
+                "evidence_ref": get(u"证据覆盖率") or None,
+                "mastery_signal": None,
+                "created_at": _norm_datetime(get(u"日期")) or _now(),
+                "subject": get(u"科目"),
+                "q_grade": get(u"数据质量(Q档)") if get(u"数据质量(Q档)") in ("Q1", "Q2", "Q3", "Q4") else None,
+                "exam_date": (get(u"日期") or get(u"复测日期"))[:10],
+                "reason": get(u"失分原因"),
+                "action": get(u"训练动作"),
+            }
+            by_key[(pid, dim)] = item
+    out = sorted(by_key.values(), key=lambda x: (x["paper_id"], x["dimension"]))
+    return out, unattributed
+
+
+def build_exam_papers(ledger, warnings, errors, six_rows=None, unattributed=None):
+    by_id = {}
+    six_rows = six_rows or []
+    unattributed = unattributed or {}
+    path = os.path.join(os.path.abspath(ledger), *EXAM_PAPER_CSV_REL.split("/"))
+    if os.path.isfile(path):
+        header, rows = _csv_rows(path, warnings, errors, u"考卷题库")
+        if rows and _check_header(header, EXAM_PAPER_HEADER, errors, u"考卷题库.csv"):
+            idx = dict((h.strip(), i) for i, h in enumerate(header))
+            for raw in rows:
+                if not raw or not any((x or "").strip() for x in raw):
+                    continue
+                cells = list(raw) + [""] * (len(header) - len(raw))
+                get = lambda k: (cells[idx[k]] or "").strip() if k in idx else ""
+                pid = get(u"考卷编号")
+                if not pid:
+                    continue
+                sub = C.SUBJECT_CODES.get(get(u"科目"), get(u"科目"))
+                if sub not in C.SUBJECT_NAMES:
+                    warnings.append(u"考卷 %s 科目未识别：%s" % (pid, get(u"科目")))
+                d = C.parse_date(get(u"考试日期"))
+                exam_date = d.strftime("%Y-%m-%d") if d else get(u"考试日期")[:10]
+                nature = get(u"数据可信度")
+                qg = get(u"数据质量(Q1–Q4)")
+                cnt = 0
+                try:
+                    cnt = int(get(u"关联错题数") or "0")
+                except Exception:
+                    cnt = 0
+                by_id[pid] = {
+                    "paper_id": pid,
+                    "subject_code": sub,
+                    "exam_name": get(u"考试类型"),
+                    "exam_date": exam_date,
+                    "exam_type": get(u"考试类型"),
+                    "full_score": 0,
+                    "my_score": 0,
+                    "class_rank": None,
+                    "grade_rank": None,
+                    "data_nature": nature if nature in (u"真", u"小测验", u"预测") else "",
+                    "entered_by": get(u"录入人") or "AG-EXAM",
+                    "source_file": get(u"存档位置/附件") or EXAM_PAPER_CSV_REL,
+                    "created_at": _norm_datetime(get(u"录入时间")) or _now(),
+                    "updated_at": _now(),
+                    "q_grade": qg if qg in ("Q1", "Q2", "Q3", "Q4") else None,
+                    "exam_scope": get(u"考试范围/单元"),
+                    "paper_form": get(u"考卷形式"),
+                    "school": get(u"学校/班级"),
+                    "evidence_level": "",
+                    "_linked_error_count": cnt,
+                    "_term_label": get(u"年级学期"),
+                }
+    # 合并 _r3/exam_paper/*.json（完整字段优先）
+    r3_dir = os.path.join(os.path.abspath(ledger), "_r3", "exam_paper")
+    if os.path.isdir(r3_dir):
+        for fn in sorted(os.listdir(r3_dir)):
+            if not fn.endswith(".json"):
+                continue
+            obj = C.read_json(os.path.join(r3_dir, fn), None)
+            if isinstance(obj, dict) and obj.get("paper_id"):
+                pid = obj["paper_id"]
+                merged = dict(by_id.get(pid) or {})
+                for k, v in obj.items():
+                    if not k.startswith("_"):
+                        merged[k] = v
+                merged.setdefault("created_at", _now())
+                merged.setdefault("updated_at", _now())
+                by_id[pid] = merged
+    for pid, rec in by_id.items():
+        p_six = [r for r in six_rows if r.get("paper_id") == pid]
+        six_map = {}
+        for r in p_six:
+            six_map[r["dimension"]] = {
+                "score": r["score"], "full_score": r["full_score"],
+                "reason": r.get("reason") or "", "action": r.get("action") or "",
+                "evidence": r.get("evidence_ref") or "",
+            }
+        if six_map:
+            rec["six_dims"] = six_map
+        if unattributed.get(pid):
+            rec["unattributed_loss"] = round(unattributed[pid], 2)
+        rec.setdefault("created_at", _now())
+        rec.setdefault("updated_at", _now())
+    return sorted(by_id.values(), key=lambda x: x["paper_id"])
+
+
 # ---------------- 转交单 ----------------
 
 def _map_agent(s):
@@ -506,6 +681,24 @@ def build_handoffs(ledger, warnings):
     return out
 
 
+def build_daily_plans(ledger, warnings):
+    """读取 R3 运行态已固化每日计划（P4.0）；只读，不写 _r3。"""
+    out = []
+    root = os.path.join(os.path.abspath(ledger), "_r3", "daily_plan")
+    if not os.path.isdir(root):
+        return out
+    for fn in sorted(os.listdir(root)):
+        if not fn.endswith(".json"):
+            continue
+        path = os.path.join(root, fn)
+        obj = C.read_json(path, None)
+        if isinstance(obj, dict):
+            out.append(obj)
+        else:
+            warnings.append(u"每日计划文件无法解析：_r3/daily_plan/%s" % fn)
+    return out
+
+
 # ---------------- 总装 ----------------
 
 def build_snapshot(ledger, today=None, model=None):
@@ -531,6 +724,9 @@ def build_snapshot(ledger, today=None, model=None):
     tasks = build_recheck_tasks(errs, ledger, today_d, warnings)
     books = build_textbooks(ledger, warnings)
     handoffs = build_handoffs(ledger, warnings)
+    plans = build_daily_plans(ledger, warnings)
+    six_rows, unattributed = build_exam_six_dims(ledger, warnings, errors)
+    papers = build_exam_papers(ledger, warnings, errors, six_rows, unattributed)
 
     entities = {
         "student_profile": [student],
@@ -539,10 +735,10 @@ def build_snapshot(ledger, today=None, model=None):
         "error_item": errs,
         "deep_track": [],
         "recheck_task": tasks,
-        "exam_paper": [],
-        "exam_six_dim": [],
+        "exam_paper": papers,
+        "exam_six_dim": six_rows,
         "learning_session": [],
-        "daily_plan": [],
+        "daily_plan": plans,
         "event_log": [],
         "audit_record": [],
         "textbook_volume": books,
@@ -561,8 +757,8 @@ def build_snapshot(ledger, today=None, model=None):
             "warnings": warnings,
             "errors": errors,
             "notes": [
-                u"deep_track / exam_paper / exam_six_dim 在 R2 位于飞书表与校考档案，P1 快照不读飞书，留空",
-                u"daily_plan / learning_session / event_log / audit_record 为 R3 运行态，P1 快照留空，P2 起由网关写入",
+                u"exam_paper / exam_six_dim 自 P5 起从本地 S卷-学期/考卷题库.csv（合并 _r3/exam_paper）与 校考六维/*.csv 读入；deep_track 深度层在 R2 属飞书表3，本地快照留空",
+                u"learning_session / event_log / audit_record 为 R3 运行态，快照暂不读；daily_plan 从 _r3/daily_plan 读入已固化计划",
                 u"跨交单 trigger_type 无原字段时按事项关键词推断，仅作只读展示依据",
             ],
         },

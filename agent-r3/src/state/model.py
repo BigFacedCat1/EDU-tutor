@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""R3 状态模型加载与快照校验（VERSION R1）
+"""R3 状态模型加载与快照校验（VERSION R2）
 只读：读 schemas/state-model-v1.json，对 V1 快照做结构校验。
 不写任何文件。
 """
@@ -14,12 +14,12 @@ if os.path.join(R3_ROOT, "src") not in sys.path:
 
 import r3common as C  # noqa: E402
 
-VERSION = "R1"
+VERSION = "R2"
 SCHEMA_PATH = os.path.join(R3_ROOT, "schemas", "state-model-v1.json")
 
 RULES = [
     ("M01", "状态模型 V1 契约只读自 schemas/state-model-v1.json，不在代码里另写一份实体表"),
-    ("M02", "每个实体必填字段必须存在且非空（derived 派生字段除外）"),
+    ("M02", "每个实体必填字段必须存在（derived 派生字段除外）；字符串不得为空白，数组字段允许空数组（如 daily_plan.tasks=[]）"),
     ("M03", "枚举值必须在契约枚举内；不合规记 warning 不丢数据（兼容 R2 历史值）"),
     ("M04", "主键唯一；重复主键记 error 并列出重复值"),
     ("M05", "记录编号、考卷编号等有 pattern 的字段按正则校验，不合规记 warning"),
@@ -71,6 +71,16 @@ def _is_empty(v):
     return False
 
 
+def _is_missing_required(field_meta, v):
+    if v is None:
+        return True
+    if isinstance(v, str) and v.strip() == "":
+        return True
+    if isinstance(v, list) and len(v) == 0 and field_meta.get("type") != "array":
+        return True
+    return False
+
+
 def _pk_tuple(ent, item):
     pk = ent.get("primary_key")
     if isinstance(pk, list):
@@ -116,7 +126,7 @@ def validate_snapshot(snapshot, model=None):
             for f in fields:
                 fn = f.get("name")
                 v = item.get(fn)
-                if f.get("required") and _is_empty(v):
+                if f.get("required") and _is_missing_required(f, v):
                     errors.append(u"%s[%s] 缺必填字段 %s" % (name, pk, fn))
                     continue
                 if _is_empty(v):

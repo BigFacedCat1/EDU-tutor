@@ -17,8 +17,10 @@
 退出码：0 成功｜2 参数/上游失败
 """
 import os
+import re
 import sys
 import json
+import datetime
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,7 +31,7 @@ for _p in (HERE, SRC):
 
 import r3common as C  # noqa: E402
 
-VERSION = "R1"
+VERSION = "R2"
 # 本文件位于 agent-r3/src/tools/，向上三级才是仓库根（含 scripts/ 的 R2.9.39）
 REPO_ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir, os.pardir))
 DEFAULT_SCRIPTS = os.path.join(REPO_ROOT, "scripts")
@@ -41,6 +43,8 @@ RULES = [
     ("T04", "子进程用当前 Python 解释器，PYTHONIOENCODING=utf-8，超时 60 秒"),
     ("T05", "上游非 0 退出码原样带出，不静默降级、不重试"),
     ("T06", "JSON 工具解析失败即 ok=false，保留原始输出片段便于排查"),
+    ("T07", "业务性非零退出码不视为工具故障：课表 rc=2([不猜])、进度线索 rc=2(含「昨天没有做课堂答疑」)与六维无数据均返回 ok=true 并用 data.status/available 表达，upstream_code 原样保留"),
+    ("T08", "进度线索只准调 --missing/--schema/--list 等只读模式（严禁 --append，因其直写课时进度线索.md 绕过共享层）；六维统计只调 importlib 纯函数（严禁 --ledger 写盘模式与 refresh_six），落盘交给 writer 经共享层"),
 ]
 
 
@@ -171,13 +175,151 @@ def t_write_status(ledger, scripts_dir=None):
                      data={"stdout": so}, upstream_code=rc, script=script, argv=args)
 
 
+_SIX_MOD_CACHE = {}
+
+
+def _load_r2_module(filename, cache_key):
+    import importlib.util
+    if cache_key in _SIX_MOD_CACHE:
+        return _SIX_MOD_CACHE[cache_key]
+    script = os.path.join(DEFAULT_SCRIPTS, filename)
+    spec = importlib.util.spec_from_file_location(cache_key, script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _SIX_MOD_CACHE[cache_key] = mod
+    return mod
+
+
+def _watch_files_digest(ledger, rels):
+    out = {}
+    for r in rels:
+        p = os.path.join(ledger, *r.split("/"))
+        if os.path.isfile(p):
+            out[r] = C.sha256_file(p)
+    return out
+
+
+def t_timetable(ledger, date_s=None):
+    """星期课表.py 只读调用（绝不传 --init）。rc=2 为业务性课表缺项，ok=True。"""
+    script = os.path.join(DEFAULT_SCRIPTS, u"星期课表.py")
+    ds = date_s or C.today_date().strftime("%Y-%m-%d")
+    args = ["--ledger", ledger, "--date", ds, "--json"]
+    rc, so, se = _run(script, args)
+    if rc == 0:
+        try:
+            d = json.loads(so)
+        except Exception:
+            return _envelope(False, 2, u"星期课表 JSON 解析失败", script=script, argv=args,
+                             upstream_code=rc, raw_stdout=so, raw_stderr=se)
+        return _envelope(True, 0, u"星期课表查询成功",
+                         data={"status": "found", "found": True, "date": ds, "plan": d},
+                         upstream_code=rc, script=script, argv=args)
+    if rc == 2:
+        return _envelope(True, 0, u"课表缺项或当天无列（不猜）",
+                         data={"status": "not_found", "found": False, "date": ds,
+                               "reason": so.strip(), "plan": None},
+                         upstream_code=rc, script=script, argv=args)
+    return _envelope(False, rc or 2, u"星期课表调用失败：%s" % (so or se)[-200:],
+                     upstream_code=rc, script=script, argv=args, raw_stderr=se)
+
+
+def t_progress_missing(ledger, today=None):
+    """进度线索缺日扫描（只读 --missing）+ S7 未落表进度线索编号（只读 S7）。"""
+    script = os.path.join(DEFAULT_SCRIPTS, u"进度线索.py")
+    ds = today or C.today_date().strftime("%Y-%m-%d")
+    args = ["--ledger", ledger, "--missing", "--today", ds]
+    rc, so, se = _run(script, args)
+    s7_txt = C.read_text(os.path.join(ledger, u"_共享层变更日志.md"))
+    clue_ids = set()
+    landed_ids = set()
+    for ln in s7_txt.splitlines():
+        ids = re.findall(r"#L[0-9]{4}-[0-9]+", ln)
+        if not ids:
+            continue
+        if u"进度线索" in ln and u"进度落表" not in ln:
+            for x in ids:
+                clue_ids.add(x)
+        elif u"进度落表" in ln:
+            for x in ids:
+                landed_ids.add(x)
+    unlanded = sorted(clue_ids - landed_ids)
+    common = {"today": ds, "stdout": so.strip(), "unlanded_s7": unlanded,
+              "unlanded_s7_count": len(unlanded)}
+    if rc == 0:
+        st = "no_baseline" if u"无进度记录" in so else "continuous"
+        common.update({"status": st, "has_gap": False})
+        return _envelope(True, 0, u"进度线索缺日扫描完成（%s）" % st, data=common,
+                         upstream_code=rc, script=script, argv=args)
+    if rc == 2 and u"昨天没有做课堂答疑" in so:
+        common.update({"status": "has_gap", "has_gap": True})
+        return _envelope(True, 0, u"检出课堂答疑缺日，需按日期逐日补问", data=common,
+                         upstream_code=rc, script=script, argv=args)
+    return _envelope(False, rc or 2, u"进度线索扫描失败：%s" % (so or se)[-200:],
+                     data=common, upstream_code=rc, script=script, argv=args, raw_stderr=se)
+
+
+def t_progress_schema():
+    script = os.path.join(DEFAULT_SCRIPTS, u"进度线索.py")
+    rc, so, se = _run(script, ["--schema"])
+    if rc != 0:
+        return _envelope(False, rc or 2, u"进度线索 --schema 失败", upstream_code=rc,
+                         script=script, argv=["--schema"], raw_stderr=se)
+    try:
+        obj = json.loads(so)
+    except Exception:
+        return _envelope(False, 2, u"进度线索 --schema JSON 解析失败", upstream_code=rc,
+                         script=script, argv=["--schema"], raw_stdout=so)
+    return _envelope(True, 0, u"读取进度线索字段规范", data=obj,
+                     upstream_code=rc, script=script, argv=["--schema"])
+
+
+def t_six_dim_stats(ledger, today=None, last_review=None):
+    """直接调用 R2 六维统计.py 的纯函数 load_dir/aggregate/build_focus。
+    零子进程写盘、不写 六维长期统计.json/.md、不触发 家长报告 直写。"""
+    ledger = os.path.abspath(ledger)
+    watch = [u"六维长期统计.json", u"六维长期统计.md", u"家长报告.json", u"家长报告.md",
+             u"家长报告-同步.txt"]
+    six_dir = os.path.join(ledger, u"校考六维")
+    watch.extend(u"校考六维/" + fn for fn in sorted(os.listdir(six_dir))
+                 if fn.endswith(".csv")) if os.path.isdir(six_dir) else None
+    before_fp = _watch_files_digest(ledger, watch)
+    try:
+        mod = _load_r2_module(u"六维统计.py", "r3_r2_six_stats_pure")
+        ds = today or C.today_date().strftime("%Y-%m-%d")
+        today_d = datetime.datetime.strptime(ds[:10], "%Y-%m-%d").date()
+        lr_d = None
+        if last_review and C.is_iso_date(last_review):
+            lr_d = datetime.datetime.strptime(last_review[:10], "%Y-%m-%d").date()
+        recs = mod.load_dir(ledger)
+        rows_all = []
+        for w in mod.WINDOWS:
+            rows_all.extend(mod.aggregate(recs, today_d, w, last_review=lr_d))
+        clean = [dict((k, v) for k, v in r.items() if not k.startswith("_")) for r in rows_all]
+        focus = mod.build_focus(rows_all) if rows_all else []
+        after_fp = _watch_files_digest(ledger, watch)
+        if before_fp != after_fp:
+            return _envelope(False, 2, u"内部只读自检失败：六维统计前后文件指纹变化", upstream_code=0)
+        data = {
+            "available": bool(clean), "record_count": len(recs),
+            "today": today_d.strftime("%Y-%m-%d"),
+            "last_review": lr_d.strftime("%Y-%m-%d") if lr_d else "",
+            "rows": clean, "focus": focus,
+            "reason": u"" if clean else u"数据不足：没有可统计的六维记录（Q4 不计）",
+        }
+        return _envelope(True, 0, u"六维统计纯函数计算完成" if clean else u"六维统计无可用数据（Q4 不计）",
+                         data=data, upstream_code=0,
+                         script=os.path.join(DEFAULT_SCRIPTS, u"六维统计.py"), argv=["<in-process pure>"])
+    except Exception as e:
+        return _envelope(False, 2, u"六维统计纯函数调用异常：%s" % e, upstream_code=99)
+
+
 def run_selftest():
     import tempfile
     import fixtures as F
     print(u"=== 只读工具层 自测（%s） ===" % VERSION)
     tmp = tempfile.mkdtemp(prefix="edu_r3_tools_")
     bad = 0
-    total = 5
+    total = 8
     try:
         ledger = os.path.join(tmp, u"学情台账")
         F.make_sample_ledger(ledger, today="2026-12-23")
@@ -212,11 +354,26 @@ def run_selftest():
         ok5 = (r5["ok"] and u"共享层写入状态" in r5["data"].get("stdout", ""))
         print(u"案例5 共享层 --status 只读封装：%s" % (u"过" if ok5 else u"不合格"))
 
+        r6 = t_timetable(ledger, date_s="2026-12-23")
+        ok6 = (r6["ok"] and r6["data"].get("found") is False and r6["upstream_code"] == 2
+               and not os.path.exists(os.path.join(ledger, u"星期课表.md")))
+        print(u"案例6 星期课表缺表返回业务态 found=false 且不建课表：%s" % (u"过" if ok6 else u"不合格"))
+
+        r7 = t_progress_missing(ledger, today="2026-12-23")
+        ok7 = (r7["ok"] and r7["data"].get("status") == "no_baseline"
+               and not os.path.exists(os.path.join(ledger, u"课时进度线索.md")))
+        print(u"案例7 进度线索缺日扫描无基线不硬判且不写课时进度线索.md：%s" % (u"过" if ok7 else u"不合格"))
+
+        r8 = t_six_dim_stats(ledger, today="2026-12-23")
+        ok8 = (r8["ok"] and r8["data"].get("available") is False
+               and not os.path.exists(os.path.join(ledger, u"六维长期统计.json")))
+        print(u"案例8 六维统计纯函数无数据时 available=false 且不落盘：%s" % (u"过" if ok8 else u"不合格"))
+
         after = C.sha256_file(csvp)
         if before != after:
             ok1 = False
             print(u"警告：错题库 CSV 在自测过程中被改动")
-        bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5))
+        bad = sum(0 if x else 1 for x in (ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8))
         print(u"-" * 44)
         print(u"结论：%s" % (u"全部通过（%d/%d）" % (total, total) if bad == 0 else u"有 %d 项不通过" % bad))
     finally:
@@ -236,9 +393,9 @@ def main():
     tool = arg("--tool", None)
     ledger = arg("--ledger", None)
     if not tool or tool is True:
-        print(u"需要 --tool recheck_queue|scan_todo|daily_plan|write_status")
+        print(u"需要 --tool recheck_queue|scan_todo|daily_plan|write_status|timetable|progress_missing|progress_schema|six_dim_stats")
         return 2
-    if not ledger or ledger is True or not os.path.isdir(ledger):
+    if tool != "progress_schema" and (not ledger or ledger is True or not os.path.isdir(ledger)):
         print(u"需要 --ledger 指向存在的学情台账目录。")
         return 2
     today = arg("--today", None)
@@ -254,6 +411,14 @@ def main():
         res = t_daily_plan(ledger, today=today)
     elif tool == "write_status":
         res = t_write_status(ledger)
+    elif tool == "timetable":
+        res = t_timetable(ledger, date_s=today or arg("--date", None))
+    elif tool == "progress_missing":
+        res = t_progress_missing(ledger, today=today)
+    elif tool == "progress_schema":
+        res = t_progress_schema()
+    elif tool == "six_dim_stats":
+        res = t_six_dim_stats(ledger, today=today)
     else:
         print(u"未知 --tool：%s" % tool)
         return 2
