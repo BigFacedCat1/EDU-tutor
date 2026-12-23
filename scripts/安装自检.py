@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 安装自检
-VERSION: R45（R2.9.36，2026-12-23；六窗开窗口令逐字一致校验）
+VERSION: R46（R2.9.37，2026-12-23；每周自动备份固定口令与用户看板隐藏后台细节校验）
 用途：把《安装与升级指令》第三节里“能由文件判断”的项目一次跑完，输出一页结论与五行回执草稿。
 --rules 来源：安装与升级指令.md 第三节（十五项）＋ SKILL.md 第 29/30/27/34/35/36/37 条
 不查什么：模型行为（T4/T5）、定时真触发（T3）——这三项必须在真机上由人发一句话、等一次触发，脚本无法代替。
@@ -17,7 +17,7 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R45"
+VERSION = "R46"
 
 def arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -1575,6 +1575,40 @@ if u'for cmd, win in [(u"大脸猫·今日学习", u"今日学习")' in _up_src:
 add(u"㊿·j", u"R2.9.36 六窗开窗口令逐字一致（完整前缀/新品牌/禁改写）", not _m59,
     u"六句完整触发句在话术、安装指令、升级交接单三处逐字一致；无旧名与旧验证口令" if not _m59
     else u"；".join(_m59[:3]))
+
+# ---------- ㊿·k 每周自动备份固定口令与用户看板（R2.9.37） ----------
+_m60 = []
+_wfix = u"用 edu-tutor，大脸猫·系统｜按第64条建每周自动备份：每周日22:30备份学情台账"
+for _rel in ["SKILL.md", u"assets/启动口令与定时任务话术.md", u"assets/升级回执模板.md",
+             u"安装与升级指令.md", u"scripts/覆盖升级.py", u"scripts/安装编排.py", u"scripts/备份.py"]:
+    _t = rd(os.path.join(ROOT, *(_rel.split("/") if "/" in _rel else [_rel])))
+    if _wfix not in _t:
+        _m60.append(u"%s 缺每周自动备份固定口令" % _rel)
+if u"### W 每周自动备份固定提醒（第 64 条）" not in _up_src:
+    _m60.append(u"覆盖升级.py 交接单缺 W 固定提醒段")
+_ws = _up_src.find(u'body.append(u"### W 每周自动备份固定提醒（第 64 条）")')
+_we = _up_src.find(u'body.append(u"## 五、自检与欠账")', _ws + 1)
+if _ws < 0 or _we < 0:
+    _m60.append(u"覆盖升级.py 找不到 W 提醒段边界")
+else:
+    _wblk = _up_src[_ws:_we]
+    for _bad in [u"口令单", u"_每周自动备份", u"--weekly-verify", u"create_cron_job", u"get_cron_job", u"_备份配置"]:
+        if _bad in _wblk:
+            _m60.append(u"覆盖升级.py 用户面 W 段仍含后台细节：%s" % _bad)
+if u"body.append(u\"### W 每周学情自动备份（第 64 条，系统规则窗建）\")" in _up_src:
+    _m60.append(u"覆盖升级.py 仍在输出旧版 W 后台细节段")
+_rpt2 = rd(os.path.join(ROOT, "assets", u"升级回执模板.md"))
+if (u"每周自动备份固定提醒" not in _rpt2) or (u"只认这一句" not in _rpt2) or (u"后台细节" not in _rpt2):
+    _m60.append(u"升级回执模板缺固定提醒/只认这一句/禁后台细节声明")
+_talk2 = rd(os.path.join(ROOT, "assets", u"启动口令与定时任务话术.md"))
+if u"W 唯一固定口令" not in _talk2 or u"其他都不认" not in _talk2:
+    _m60.append(u"话术 W 段缺唯一固定口令或只认这一句声明")
+_skill2 = rd(os.path.join(ROOT, "SKILL.md"))
+if u"给用户的固定口令与固定提醒" not in _skill2 or u"只认这一句原样" not in _skill2:
+    _m60.append(u"SKILL 第 64 条缺固定口令与只认这一句规则")
+add(u"㊿·k", u"R2.9.37 每周自动备份固定口令（只认一句/用户面不露后台）", not _m60,
+    u"固定口令在多处逐字一致；升级交接单用户面只保留固定提醒，不含后台文件或命令" if not _m60
+    else u"；".join(_m60[:3]))
 
 p = f = k = 0
 for no, name, st, detail in R:

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 覆盖升级器（老用户一键升级）
-VERSION: R21（R2.9.36，2026-12-23；开窗口令六句逐字一致，禁止旧名/裸句/改写）
+VERSION: R22（R2.9.37，2026-12-23；每周自动备份用户提醒固定口令，后台细节不进用户看板）
 
 R2 的变化（针对「老用户都是从仓库直接覆盖升级」）：
   1) 不带参数也能跑：自动从官方仓库拉最新版 → 自动找到已装目录 → 自动找到学情台账。
@@ -42,7 +42,7 @@ try:
 except Exception:
     pass
 
-VERSION = "R21"
+VERSION = "R22"
 DEFAULT_REPO = "https://github.com/BigFacedCat1/EDU-tutor"
 RULES = [
     ("R25", "改编号前先备份：第 4.7 步会就地改写台账里的 *.csv（编号列），动手前把它们<b>递归</b>复制到快照目录 _升级前csv/（按台账下的相对路径保留子目录，如 S卷-学期/错题库-S.csv），改坏了能原样拿回；快照原本只备份文本，不含 csv"),
@@ -83,8 +83,13 @@ RULES = [
     ("R35", "升级默认不写学情台账（R2.9.24）：第 4.5 步只读旧来源列候选清单（科目/拟填列/值/来源）并明示「若确认将写哪几行」，不建表不写盘；只有显式 --fill-progress 才照模板建表并只补空列，标 来源=升级自动读取·〈来源〉｜状态=待核；--dry-run 任何时候都不写"),
     ("R36", "错题库导出与学段/年级/学期自动归类（R2.9.29，第 65 条）：17 列不动，学段/年级/学期只由「教材定位」「教材锚点」最前前缀带出；初中七上至九下、高中高一上至高三下、小学「小学五年级上」/锚点「小学五上」；前 24 字只出现当前册别一个上/下；日期 YYYY-MM-DD、编号不动；原 CSV 不覆盖，另出规范化 CSV 与隔行变色展示版 xlsx"),
     ("R38", u"开窗口令逐字一致（R2.9.36）：交接单六句必须带「用 edu-tutor，」前缀、品牌为「大脸猫·XX」；禁止使用 R2.9.26 前的旧品牌前缀、裸口令、简写或加「这种」。给家长的升级说明必须逐字照抄交接单第三节六句，不许模型自行改写"),
+    ("R39", u"每周自动备份固定提醒（R2.9.37）：给家长的安装/升级报告只写固定提醒与固定口令「用 edu-tutor，大脸猫·系统｜按第64条建每周自动备份：每周日22:30备份学情台账」，只认这一句；口令单、回读文件、校验命令等后台步骤一律不显示在用户看板"),
     ("R37", "错题复测分流与积压治理（R2.9.30，第 40 条改写）：A/B/C 分流标签只追加进关联深度追踪、17 列不动；每日复测 2/3/4 条封顶 4 条；复测日期与排期分开、未排入标排期=待排、严禁整批顺延；普通周五周检全量＋积压模式清场，周末清场 18:30–19:00、月检周末不加；C 类上限 20%、积压模式关闭 C 类入口；新增包外 _复测排期表.md 与 S7 积压治理行"),
 ]
+
+# 第 64 条每周自动备份：给用户看的固定口令与固定提醒（R2.9.37，只认这一条）
+WEEKLY_FIXED_CMD = u"用 edu-tutor，大脸猫·系统｜按第64条建每周自动备份：每周日22:30备份学情台账"
+WEEKLY_USER_LINE = u"按新版第 64 条建每周自动备份：请在「大脸猫·系统」窗口发这一句（只认这一句，别改字）："
 
 # ---------- 参数 ----------
 def arg(name, default=None):
@@ -1414,7 +1419,7 @@ todo.append(u"六窗按交接单第三节六句逐字发（必须带「用 edu-t
 todo.append(u"定时只在体检判 query 旧时重建，时间沿用家长设定（脚本碰不到定时；体检判要重建 %d 条：%s）" %
             (len(TCHECK.get("rebuild") or []), u"、".join(TCHECK.get("rebuild") or []) or u"无"))
 todo.append(u"窗口 1 出五行装载回执（学生／教材／学情／题库／缺项）")
-todo.append(u"每周自动备份 W（第 64 条）：系统规则窗照 学情台账/_每周自动备份任务口令.md 建 W（每周日 22:30），get_cron_job 回读存 _每周自动备份回读.json，跑 备份.py --weekly-verify 退出 0 才算完成")
+todo.append(u"每周自动备份 W（第 64 条）：%s `%s`" % (WEEKLY_USER_LINE, WEEKLY_FIXED_CMD))
 
 handoff_p = os.path.join(LEDGER if (LEDGER and os.path.isdir(LEDGER)) else os.path.dirname(INST),
                          u"_升级交接-%s.md" % snap_time())
@@ -1540,12 +1545,11 @@ body.append(u"| D 睡前阅读 | 每天 21:40 | 无写入，末行「共享层�
 body.append(u"")
 body.append(u"重建只换 query 文本，schedule 沿用家长按第 46 条设定的时间；新装机器由家长发「设定推送时间」建五条。")
 body.append(u"")
-body.append(u"### W 每周学情自动备份（第 64 条，系统规则窗建）")
+body.append(u"### W 每周自动备份固定提醒（第 64 条）")
 body.append(u"")
-body.append(u"- 标题：`大脸猫学习工具（每周自动备份）`；时点：每周日 22:30（cron `30 22 * * 0`，Asia/Shanghai）；默认 `runtime_type=2`（本地）。")
-body.append(u"- 口令单：`学情台账/_每周自动备份任务口令.md`；计划：`学情台账/_每周自动备份任务.json`。")
-body.append(u"- 系统规则窗照口令单用 `create_cron_job` 建 → `get_cron_job` 回读存 `_每周自动备份回读.json` → 跑 `python scripts\\备份.py --weekly-verify \"学情台账\\_每周自动备份回读.json\" --ledger \"学情台账\"`，退出 0 才算完成。")
-body.append(u"- 升级器已生成计划（若配置了备份目标/密码文件请检查 `学情台账/_备份配置.json`；密码文件缺失会报错，不降级）。")
+body.append(WEEKLY_USER_LINE)
+body.append(u"")
+body.append(u"`%s`" % WEEKLY_FIXED_CMD)
 body.append(u"")
 body.append(u"## 五、自检与欠账")
 body.append(u"")
@@ -1611,6 +1615,8 @@ else:
         human.append(u"首次使用：六个窗口按交接单第三节六句逐字发完整开窗口令（含「用 edu-tutor，」前缀，不许改字），装完再发「设定推送时间」建五条定时")
     for t in TODO:
         human.append(t)
+    if not (WCHECK.get("verified") is True):
+        human.append(u"%s\n  `%s`" % (WEEKLY_USER_LINE, WEEKLY_FIXED_CMD))
     if human:
         for h in human:
             say(u"- " + h, loud=True)

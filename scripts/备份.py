@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """edu-tutor 台账备份、灾难恢复与恢复演练
-VERSION: R3（R2.9.28，2026-12-21；新增每周自动备份：--auto / --weekly-plan / --weekly-verify）
+VERSION: R5（R2.9.37，2026-12-23；每周任务内部口令单加固定口令声明，用户看板不展示后台细节）
+R3（R2.9.28，2026-12-21；新增每周自动备份：--auto / --weekly-plan / --weekly-verify）
 R2（R2.9.2，2026-12-15；外部评审 P1-5）
 
 为什么有它：备份只存在同一块盘、或同一台云机器的另一个目录里，等于没备份——
@@ -39,11 +40,12 @@ for _s in ("stdout", "stderr"):
     except Exception:
         pass
 
-VERSION = "R4"
+VERSION = "R5"
 MANIFEST_NAME = u"_备份manifest.json"
 MANIFEST_SCHEMA = "edu-backup-manifest/v1"
 MEDIA_TYPES = ("internal", "removable", "offsite", "cloud")
 WEEKLY_TITLE = u"大脸猫学习工具（每周自动备份）"
+WEEKLY_FIXED_CMD = u"用 edu-tutor，大脸猫·系统｜按第64条建每周自动备份：每周日22:30备份学情台账"
 WEEKLY_CRON = u"30 22 * * 0"
 WEEKLY_SPOKEN = u"每周日 22:30"
 WEEKLY_SCHEMA = "edu-weekly-backup-task/v1"
@@ -641,8 +643,9 @@ def do_weekly_plan(led, runtime="2"):
     }
     w(os.path.join(led_abs, WEEKLY_PLAN_JSON), json.dumps(d, ensure_ascii=False, indent=2))
     md = u"\n".join([
-        u"# 每周自动备份任务口令（系统规则窗）", u"",
+        u"# 每周自动备份任务口令（系统规则窗内部用，不给家长看）", u"",
         u"> 第 64 条：安装/升级即建，不等家长发「设定推送时间」。脚本不直接调定时工具；建、回读由系统规则窗完成。",
+        u"> 只认家长固定口令：`%s`；其他说法一律不受理。给用户报告只显示固定提醒，不显示本文件、回读文件或校验命令。" % WEEKLY_FIXED_CMD,
         u"", u"1. 在系统规则窗用 create_cron_job 建任务，参数照下面 JSON 的 title / query / schedule / schedule_type / enable / runtime_type。",
         u"2. 建完用 get_cron_job 回读，把返回对象原样存为 `%s`（放在台账目录）。" % WEEKLY_READBACK,
         u"3. 运行 `python scripts\\备份.py --weekly-verify \"<台账>\\%s\" --ledger \"%s\"`，退出码 0 才算完成。" % (WEEKLY_READBACK, led_abs),
